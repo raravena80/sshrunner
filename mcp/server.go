@@ -93,6 +93,7 @@ type sshExecArgs struct {
 	StrictHostKey  *bool    `json:"strict_host_key"`
 	Retries        int      `json:"retries"`
 	Dedupe         bool     `json:"dedupe"`
+	Diff           bool     `json:"diff"`
 	TimeoutSeconds int      `json:"timeout_seconds"`
 	Concurrency    int      `json:"concurrency"`
 	MaxOutputBytes int      `json:"max_output_bytes"`
@@ -257,6 +258,7 @@ func (s *Server) toolDefinitions() []map[string]any {
 					"strict_host_key":  map[string]any{"type": "boolean", "description": "Verify host keys against known_hosts"},
 					"retries":          map[string]any{"type": "integer", "description": "Retries on transient connection/timeout failures"},
 					"dedupe":           map[string]any{"type": "boolean", "description": "Group identical host outputs into unique_outputs"},
+					"diff":             map[string]any{"type": "boolean", "description": "Compute unified drift diff for outlier outputs against majority baseline"},
 					"timeout_seconds":  map[string]any{"type": "integer", "description": "Per-host timeout in seconds (default 10)"},
 					"concurrency":      map[string]any{"type": "integer", "description": "Max parallel SSH connections (default 20)"},
 					"max_output_bytes": map[string]any{"type": "integer", "description": "Max bytes captured per stream per host (default 65536)"},
@@ -488,6 +490,7 @@ func (s *Server) runSSHExec(ctx context.Context, args sshExecArgs) callToolResul
 		exec.StrictHostKey(strictHK),
 		exec.Retries(ret),
 		exec.Dedupe(args.Dedupe),
+		exec.Diff(args.Diff),
 		exec.Timeout(time.Duration(tSec)*time.Second),
 		exec.Concurrency(conc),
 		exec.MaxOutputBytes(maxBytes),

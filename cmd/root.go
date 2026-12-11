@@ -43,6 +43,7 @@ var (
 	strictHostKey  bool
 	retries        int
 	dedupe         bool
+	diff           bool
 	port           int
 	machines       []string
 	groups         []string
@@ -125,6 +126,7 @@ func buildExecOptions(cmd *cobra.Command) ([]func(*exec.Options), string, error)
 	strictHK := viper.GetBool("sshrunner.strict_host_key")
 	ret := viper.GetInt("sshrunner.retries")
 	ded := viper.GetBool("sshrunner.dedupe")
+	df := viper.GetBool("sshrunner.diff")
 	tSec := viper.GetInt("sshrunner.timeout")
 	conc := viper.GetInt("sshrunner.concurrency")
 	maxBytes := viper.GetInt("sshrunner.max_output_bytes")
@@ -189,6 +191,9 @@ func buildExecOptions(cmd *cobra.Command) ([]func(*exec.Options), string, error)
 		if payload.Dedupe != nil {
 			ded = *payload.Dedupe
 		}
+		if payload.Diff != nil {
+			df = *payload.Diff
+		}
 		if payload.TimeoutSeconds > 0 {
 			tSec = payload.TimeoutSeconds
 		}
@@ -241,6 +246,7 @@ func buildExecOptions(cmd *cobra.Command) ([]func(*exec.Options), string, error)
 		exec.StrictHostKey(strictHK),
 		exec.Retries(ret),
 		exec.Dedupe(ded),
+		exec.Diff(df),
 		exec.Timeout(time.Duration(tSec)*time.Second),
 		exec.Concurrency(conc),
 		exec.MaxOutputBytes(maxBytes),
@@ -340,6 +346,9 @@ func init() {
 
 	RootCmd.Flags().BoolVar(&dedupe, "dedupe", false, "Group identical host outputs into unique_outputs to highlight fleet outliers")
 	_ = viper.BindPFlag("sshrunner.dedupe", RootCmd.Flags().Lookup("dedupe"))
+
+	RootCmd.Flags().BoolVar(&diff, "diff", false, "Compute unified drift diff for outlier host outputs against majority baseline (implies --dedupe)")
+	_ = viper.BindPFlag("sshrunner.diff", RootCmd.Flags().Lookup("diff"))
 
 	RootCmd.Flags().IntVarP(&retries, "retries", "r", 0, "Number of retries on transient connection or timeout errors")
 	_ = viper.BindPFlag("sshrunner.retries", RootCmd.Flags().Lookup("retries"))

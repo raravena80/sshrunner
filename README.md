@@ -5,7 +5,7 @@
 ## Features
 
 - **Structured Agent Output (`--output json | jsonl`)**: Captures per-host `stdout`, `stderr`, `exit_code`, `duration_ms`, retry `attempts`, output truncation status, and actionable `error_category` enums (`policy_blocked`, `host_key_mismatch`, `auth_failed`, `connection_refused`, `host_unreachable`, `timeout`, `command_failed`, `skipped_canary_failed`).
-- **Fleet Output Deduplication (`--dedupe`)**: Automatically groups hosts with identical `(exit_code, stdout, stderr)` into `unique_outputs` so AI agents and operators can immediately spot fleet outliers and save context window tokens.
+- **Fleet Output Deduplication (`--dedupe`) & Drift Diffing (`--diff`)**: Automatically groups hosts with identical `(exit_code, stdout, stderr)` into `unique_outputs` and computes a unified line diff for outlier hosts against the majority baseline so AI agents and operators can immediately spot fleet drift.
 - **Built-in MCP Server (`sshrunner mcp`)**: Native JSON-RPC 2.0 MCP server over `stdio` exposing `ssh_exec`, `ssh_upload`, `ssh_list_inventory`, and `ssh_check_connectivity`.
 - **ProxyJump Bastion, `~/.ssh/config`, & `known_hosts`**:
   - Tunnel through a jump host via `--jump` / `-J user@bastion:22` (or `ProxyJump` in `~/.ssh/config`).
@@ -19,6 +19,28 @@
   - `--dry-run`: Validates policy and resolves targets without opening SSH connections.
   - `--canary N`: Runs on `N` canary hosts first; automatically aborts remaining hosts if any canary fails.
   - `--max-output-bytes`: Caps per-host stream output (default 64 KB) so runaway logs never overflow an agent's context window.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Agent["Human SRE / AI Agent"] --> CLI["sshrunner CLI or MCP (stdio)"]
+    CLI --> Policy["Safety Guardrails (--read-only / --dry-run)"]
+    Policy --> Canary["Canary Stage (--canary N)"]
+    Canary -->|Pass| Fleet["Parallel Fleet Execution (--concurrency / -J Bastion)"]
+    Canary -->|Fail| Abort["Abort Remaining Hosts (skipped_canary_failed)"]
+    Fleet --> Dedupe["Deduplication & Drift Diff (--dedupe / --diff)"]
+```
+
+## Installation
+
+```bash
+# Homebrew (macOS & Linux)
+brew install raravena80/tap/sshrunner
+
+# Go Install
+go install github.com/raravena80/sshrunner@latest
+```
 
 ## Usage
 
@@ -39,6 +61,7 @@ Flags:
   -P, --concurrency int        Maximum number of concurrent SSH connections (default 20)
       --config string          config file (default is $HOME/.sshrunner.yaml)
       --dedupe                 Group identical host outputs into unique_outputs to highlight fleet outliers
+      --diff                   Compute unified drift diff for outlier host outputs against majority baseline (implies --dedupe)
       --dry-run                Validate policy and resolve targets without opening SSH connections
   -g, --group strings          Named host groups from config file (sshrunner.groups.<name>)
   -h, --help                   help for sshrunner

@@ -81,6 +81,7 @@ type OutputGroup struct {
 	ExitCode    int      `json:"exit_code"`
 	Stdout      string   `json:"stdout"`
 	Stderr      string   `json:"stderr"`
+	Diff        string   `json:"diff,omitempty"`
 }
 
 // Summary aggregates fleet-wide execution metrics.
@@ -128,6 +129,7 @@ type Options struct {
 	retries        int
 	retryDelay     time.Duration
 	dedupe         bool
+	diff           bool
 	timeout        time.Duration
 	concurrency    int
 	maxOutputBytes int
@@ -221,6 +223,16 @@ func RetryDelay(d time.Duration) func(*Options) {
 // Dedupe enables grouping identical host outputs into UniqueOutputs (and collapsing text output).
 func Dedupe(d bool) func(*Options) {
 	return func(e *Options) { e.dedupe = d }
+}
+
+// Diff enables computing a unified line diff for outlier output groups against the majority baseline.
+func Diff(d bool) func(*Options) {
+	return func(e *Options) {
+		e.diff = d
+		if d {
+			e.dedupe = true
+		}
+	}
 }
 
 // Timeout sets the per-host connection and command execution timeout.
@@ -963,8 +975,16 @@ func Execute(ctx context.Context, options ...func(*Options)) RunReport {
 	}
 
 	uniqueGroups := computeUniqueOutputs(report.Results)
+	if opt.diff && len(uniqueGroups) > 1 {
+		baseLines := splitLines(uniqueGroups[0].Stdout)
+		baseLabel := fmt.Sprintf("baseline (%d hosts: %s)", uniqueGroups[0].Count, strings.Join(uniqueGroups[0].Hosts, ","))
+		for i := 1; i < len(uniqueGroups); i++ {
+			outLabel := fmt.Sprintf("outlier (%d hosts: %s)", uniqueGroups[i].Count, strings.Join(uniqueGroups[i].Hosts, ","))
+			uniqueGroups[i].Diff = computeSimpleDiff(baseLabel, outLabel, baseLines, splitLines(uniqueGroups[i].Stdout))
+		}
+	}
 	report.Summary.UniqueOutputCount = len(uniqueGroups)
-	if opt.dedupe {
+	if opt.dedupe || opt.diff {
 		report.UniqueOutputs = uniqueGroups
 	}
 
@@ -1000,6 +1020,9 @@ func FormatReport(w io.Writer, report RunReport, format string) error {
 				_, _ = fmt.Fprintf(w, "=== [%d hosts: %s] (exit=%d) ===\n%s", g.Count, strings.Join(g.Hosts, ", "), g.ExitCode, g.Stdout)
 				if g.Stderr != "" {
 					_, _ = fmt.Fprintf(w, "--- stderr ---\n%s", g.Stderr)
+				}
+				if g.Diff != "" {
+					_, _ = fmt.Fprintf(w, "--- drift diff vs baseline ---\n%s", g.Diff)
 				}
 			}
 			return nil

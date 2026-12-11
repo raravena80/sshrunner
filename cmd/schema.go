@@ -26,6 +26,7 @@ type InputPayload struct {
 	StrictHostKey  *bool    `json:"strict_host_key,omitempty"`
 	Retries        int      `json:"retries,omitempty"`
 	Dedupe         *bool    `json:"dedupe,omitempty"`
+	Diff           *bool    `json:"diff,omitempty"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 	Concurrency    int      `json:"concurrency,omitempty"`
 	MaxOutputBytes int      `json:"max_output_bytes,omitempty"`
@@ -68,6 +69,7 @@ var schemaCmd = &cobra.Command{
 					"strict_host_key":  map[string]any{"type": "boolean", "default": false, "description": "Verify host keys against known_hosts"},
 					"retries":          map[string]any{"type": "integer", "default": 0, "description": "Retries on transient connection/timeout failures"},
 					"dedupe":           map[string]any{"type": "boolean", "default": false, "description": "Group identical host outputs into unique_outputs"},
+					"diff":             map[string]any{"type": "boolean", "default": false, "description": "Compute unified drift diff for outlier outputs against majority baseline"},
 					"timeout_seconds":  map[string]any{"type": "integer", "default": 10, "description": "Per-host connection and execution timeout in seconds"},
 					"concurrency":      map[string]any{"type": "integer", "default": 20, "description": "Max concurrent SSH connections"},
 					"max_output_bytes": map[string]any{"type": "integer", "default": 65536, "description": "Max bytes captured per stream (stdout/stderr) per host"},
