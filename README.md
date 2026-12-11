@@ -2,6 +2,10 @@
 
 `sshrunner` is an **agent-friendly parallel SSH command, script, and file runner** with structured JSON/JSONL output, fleet output deduplication, ProxyJump bastion tunneling, `~/.ssh/config` & `known_hosts` support, safety guardrails (`--read-only`, `--dry-run`, `--canary`), named inventory groups, and a built-in **Model Context Protocol (MCP)** server.
 
+<p align="center">
+  <img src="assets/demo.svg" alt="sshrunner animated terminal demo" width="860">
+</p>
+
 ## Features
 
 - **Structured Agent Output (`--output json | jsonl`)**: Captures per-host `stdout`, `stderr`, `exit_code`, `duration_ms`, retry `attempts`, output truncation status, and actionable `error_category` enums (`policy_blocked`, `host_key_mismatch`, `auth_failed`, `connection_refused`, `host_unreachable`, `timeout`, `command_failed`, `skipped_canary_failed`).
@@ -140,4 +144,18 @@ sshrunner:
 
 ## AI Agent Integration
 
+Auto-register `sshrunner` in Claude Code (`~/.claude.json`), Cursor (`~/.cursor/mcp.json`), and Antigravity with a single command:
+```bash
+$ sshrunner mcp --install --read-only
+```
+
 See [SKILL.md](SKILL.md) for instructions on using `sshrunner` from Claude Code, Antigravity, Codex, or any MCP-compatible client.
+
+## Part of the Agent-Native Infrastructure Toolkit
+
+| Tool | Description | Install |
+| :--- | :--- | :--- |
+| **[`sshrunner`](https://github.com/raravena80/sshrunner)** | Parallel SSH command, script, and file runner with fleet drift diffing (`--diff`), ProxyJump bastion support, canary rollouts, and MCP server | `brew install raravena80/tap/sshrunner` |
+| **[`ya`](https://github.com/raravena80/ya)** | Parallel SSH command runner and recursive SCP file/directory copier (`ya scp -r`) with glob filtering, drift diffing, and MCP server | `brew install raravena80/tap/ya` |
+| **[`awsvm`](https://github.com/raravena80/awsvm)** | AWS configuration & environment manager with `.awsvm` local overrides, safety guardrails, and MCP server | `brew install raravena80/tap/awsvm` |
+| **[`gotestsshd`](https://github.com/raravena80/gotestsshd)** | Lightweight embeddable SSH and SCP server in Go with fault injection for integration testing | `go get github.com/raravena80/gotestsshd` |

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 450" width="100%" height="100%">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; rx: 12px; stroke: #30363d; stroke-width: 1.5px; }
+      .header { fill: #161b22; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; fill: #8b949e; font-weight: 600; text-anchor: middle; }
+      .code { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: 13.5px; fill: #e6edf3; white-space: pre; }
+      .prompt { fill: #58a6ff; font-weight: bold; }
+      .cmd { fill: #f0f6fc; font-weight: 600; }
+      .flag { fill: #79c0ff; }
+      .ok { fill: #3fb950; font-weight: 600; }
+      .warn { fill: #d29922; font-weight: 600; }
+      .err { fill: #f85149; font-weight: 600; }
+      .muted { fill: #8b949e; }
+      .diff-del { fill: #ff7b72; }
+      .diff-add { fill: #3fb950; }
+
+      .line { opacity: 0; animation-duration: 14s; animation-iteration-count: infinite; animation-timing-function: steps(1, end); }
+      .l1 { animation-name: s1; }
+      .l2 { animation-name: s2; }
+      .l3 { animation-name: s3; }
+      .l4 { animation-name: s4; }
+      .l5 { animation-name: s5; }
+      .l6 { animation-name: s6; }
+      .l7 { animation-name: s7; }
+
+      @keyframes s1 { 0%, 3% { opacity: 0; } 4%, 95% { opacity: 1; } 96%, 100% { opacity: 0; } }
+      @keyframes s2 { 0%, 14% { opacity: 0; } 15%, 95% { opacity: 1; } 96%, 100% { opacity: 0; } }
+      @keyframes s3 { 0%, 28% { opacity: 0; } 29%, 95% { opacity: 1; } 96%, 100% { opacity: 0; } }
+      @keyframes s4 { 0%, 44% { opacity: 0; } 45%, 95% { opacity: 1; } 96%, 100% { opacity: 0; } }
+      @keyframes s5 { 0%, 58% { opacity: 0; } 59%, 95% { opacity: 1; } 96%, 100% { opacity: 0; } }
+      @keyframes s6 { 0%, 70% { opacity: 0; } 71%, 95% { opacity: 1; } 96%, 100% { opacity: 0; } }
+      @keyframes s7 { 0%, 82% { opacity: 0; } 83%, 95% { opacity: 1; } 96%, 100% { opacity: 0; } }
+    </style>
+  </defs>
+
+  <rect class="bg" x="2" y="2" width="856" height="446" rx="12"/>
+  <path class="header" d="M 2 14 Q 2 2 14 2 L 846 2 Q 858 2 858 14 L 858 38 L 2 38 Z"/>
+  <line x1="2" y1="38" x2="858" y2="38" stroke="#30363d" stroke-width="1"/>
+  <circle cx="22" cy="20" r="6" fill="#ff5f56"/>
+  <circle cx="42" cy="20" r="6" fill="#ffbd2e"/>
+  <circle cx="62" cy="20" r="6" fill="#27c93f"/>
+  <text class="title" x="430" y="25">sshrunner — Parallel Fleet SSH, Drift Diffing &amp; MCP Server</text>
+
+  <!-- Step 1: Fleet execution with --diff and --canary -->
+  <g class="line l1">
+    <text class="code" x="24" y="70"><tspan class="prompt">sre@workstation $</tspan> <tspan class="cmd">sshrunner</tspan> <tspan class="flag">--group prod-web -c</tspan> "nginx -v &amp;&amp; systemctl is-active nginx" <tspan class="flag">--diff --canary 1</tspan></text>
+  </g>
+  <g class="line l2">
+    <text class="code" x="24" y="96"><tspan class="ok">=== [19 hosts: web-01 .. web-19] (exit=0) ===</tspan></text>
+    <text class="code" x="24" y="116">nginx version: nginx/1.26.2</text>
+    <text class="code" x="24" y="136">active</text>
+  </g>
+  <g class="line l3">
+    <text class="code" x="24" y="164"><tspan class="warn">=== [1 host: web-20] (exit=0) ===</tspan></text>
+    <text class="code" x="24" y="184"><tspan class="muted">--- drift diff vs baseline (19 hosts) ---</tspan></text>
+    <text class="code" x="24" y="204"><tspan class="diff-del">-nginx version: nginx/1.26.2</tspan></text>
+    <text class="code" x="24" y="224"><tspan class="diff-add">+nginx version: nginx/1.24.0</tspan></text>
+    <text class="code" x="24" y="244"> active</text>
+  </g>
+
+  <!-- Step 2: Read-only guardrail blocking destructive command -->
+  <g class="line l4">
+    <text class="code" x="24" y="280"><tspan class="prompt">sre@workstation $</tspan> <tspan class="cmd">sshrunner</tspan> <tspan class="flag">--group prod-web -c</tspan> "systemctl stop nginx" <tspan class="flag">--read-only -o json</tspan></text>
+  </g>
+  <g class="line l5">
+    <text class="code" x="24" y="304">{ <tspan class="ok">"ok"</tspan>: <tspan class="err">false</tspan>, <tspan class="ok">"error"</tspan>: <tspan class="warn">"blocked by read-only policy (service_disruption): matches \"systemctl stop\""</tspan>,</text>
+    <text class="code" x="24" y="324">  <tspan class="ok">"summary"</tspan>: { <tspan class="ok">"total"</tspan>: 20, <tspan class="ok">"failed"</tspan>: 20, <tspan class="ok">"read_only"</tspan>: <tspan class="err">true</tspan> } }</text>
+  </g>
+
+  <!-- Step 3: One-command MCP registration -->
+  <g class="line l6">
+    <text class="code" x="24" y="362"><tspan class="prompt">sre@workstation $</tspan> <tspan class="cmd">sshrunner mcp</tspan> <tspan class="flag">--install --read-only</tspan></text>
+  </g>
+  <g class="line l7">
+    <text class="code" x="24" y="386"><tspan class="ok">✓ Registered sshrunner MCP server (ssh_exec, ssh_upload, ssh_list_inventory, ssh_check_connectivity)</tspan></text>
+    <text class="code" x="24" y="408"><tspan class="muted">  Updated ~/.claude.json, ~/.cursor/mcp.json, and Antigravity MCP config</tspan></text>
+  </g>
+</svg>

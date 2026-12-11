@@ -1,0 +1,14 @@
+{
+  "name": "sshrunner",
+  "version": "0.3.0",
+  "description": "Agent-friendly parallel SSH command, script, and file runner with fleet drift diffing, ProxyJump bastion support, safety guardrails, and MCP server",
+  "homepage": "https://github.com/raravena80/sshrunner",
+  "license": "Apache-2.0",
+  "mcpServers": {
+    "sshrunner": {
+      "command": "sshrunner",
+      "args": ["mcp", "--read-only"],
+      "transport": "stdio"
+    }
+  }
+}
