@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 450" width="100%" height="100%">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 450" width="860" height="450">
   <defs>
     <style>
-      .bg { fill: #0d1117; rx: 12px; stroke: #30363d; stroke-width: 1.5px; }
+      .bg { fill: #0d1117; stroke: #30363d; stroke-width: 1.5px; }
       .header { fill: #161b22; }
       .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; fill: #8b949e; font-weight: 600; text-anchor: middle; }
       .code { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: 13.5px; fill: #e6edf3; white-space: pre; }
@@ -42,7 +42,6 @@
   <circle cx="62" cy="20" r="6" fill="#27c93f"/>
   <text class="title" x="430" y="25">sshrunner — Parallel Fleet SSH, Drift Diffing &amp; MCP Server</text>
 
-  <!-- Step 1: Fleet execution with --diff and --canary -->
   <g class="line l1">
     <text class="code" x="24" y="70"><tspan class="prompt">sre@workstation $</tspan> <tspan class="cmd">sshrunner</tspan> <tspan class="flag">--group prod-web -c</tspan> "nginx -v &amp;&amp; systemctl is-active nginx" <tspan class="flag">--diff --canary 1</tspan></text>
   </g>
@@ -59,7 +58,6 @@
     <text class="code" x="24" y="244"> active</text>
   </g>
 
-  <!-- Step 2: Read-only guardrail blocking destructive command -->
   <g class="line l4">
     <text class="code" x="24" y="280"><tspan class="prompt">sre@workstation $</tspan> <tspan class="cmd">sshrunner</tspan> <tspan class="flag">--group prod-web -c</tspan> "systemctl stop nginx" <tspan class="flag">--read-only -o json</tspan></text>
   </g>
@@ -68,7 +66,6 @@
     <text class="code" x="24" y="324">  <tspan class="ok">"summary"</tspan>: { <tspan class="ok">"total"</tspan>: 20, <tspan class="ok">"failed"</tspan>: 20, <tspan class="ok">"read_only"</tspan>: <tspan class="err">true</tspan> } }</text>
   </g>
 
-  <!-- Step 3: One-command MCP registration -->
   <g class="line l6">
     <text class="code" x="24" y="362"><tspan class="prompt">sre@workstation $</tspan> <tspan class="cmd">sshrunner mcp</tspan> <tspan class="flag">--install --read-only</tspan></text>
   </g>
