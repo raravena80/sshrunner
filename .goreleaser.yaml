@@ -1,7 +1,5 @@
 version: 2
 
-project_name: sshrunner
-
 before:
   hooks:
     - go mod tidy
@@ -15,6 +13,7 @@ builds:
     goos:
       - linux
       - darwin
+      - windows
     goarch:
       - amd64
       - arm64
@@ -23,13 +22,14 @@ builds:
 
 archives:
   - id: default
-    formats:
-      - tar.gz
     name_template: >-
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
     files:
-      - README.md
       - LICENSE
+      - README.md
       - SKILL.md
 
 checksum:
