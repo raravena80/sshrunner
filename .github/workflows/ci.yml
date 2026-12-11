@@ -2,13 +2,21 @@ name: CI
 
 on:
   push:
-    branches: [master, main]
+    branches: [main]
   pull_request:
-    branches: [master, main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
 
 jobs:
   test-and-build:
-    runs-on: ubuntu-latest
+    name: Test & Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -17,9 +25,19 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.23.x'
+          cache: true
+
+      - name: Verify formatting and go vet
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
 
       - name: Run unit tests with race detector
         run: go test -v -race -coverprofile=coverage.out ./...
 
-      - name: Build binary
-        run: make build-native
+      - name: Build binary and smoke-test CLI
+        run: |
+          make build-native
+          ./workdir/sshrunner --version
+          ./workdir/sshrunner schema > /dev/null
+          ./workdir/sshrunner -m 10.0.0.1 -c "uptime" --dry-run --output json > /dev/null

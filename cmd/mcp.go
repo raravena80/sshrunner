@@ -15,7 +15,8 @@ var mcpCmd = &cobra.Command{
 	Use:   "mcp",
 	Short: "Start the built-in Model Context Protocol (MCP) server over stdio",
 	Long: `Starts an MCP JSON-RPC 2.0 server over stdin/stdout exposing:
-  - ssh_exec: Run a command or script across hosts/groups with structured results and safety guardrails
+  - ssh_exec: Run a command, script, or upload across hosts/groups with deduplication, bastion support, and guardrails
+  - ssh_upload: Upload a local file across hosts/groups with optional post-upload command
   - ssh_list_inventory: Inspect configured host groups and defaults from ~/.sshrunner.yaml
   - ssh_check_connectivity: Fast parallel SSH reachability & auth check across targets`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -32,6 +33,11 @@ var mcpCmd = &cobra.Command{
 				Key:            viper.GetString("sshrunner.key"),
 				UseAgent:       viper.GetBool("sshrunner.useagent"),
 				AgentSocket:    viper.GetString("sshrunner.agentsocket"),
+				JumpHost:       viper.GetString("sshrunner.jump"),
+				SSHConfigFile:  viper.GetString("sshrunner.ssh_config"),
+				KnownHostsFile: viper.GetString("sshrunner.known_hosts"),
+				StrictHostKey:  viper.GetBool("sshrunner.strict_host_key"),
+				Retries:        viper.GetInt("sshrunner.retries"),
 				ReadOnly:       ro,
 				TimeoutSeconds: viper.GetInt("sshrunner.timeout"),
 				Concurrency:    viper.GetInt("sshrunner.concurrency"),
@@ -53,6 +59,6 @@ var mcpCmd = &cobra.Command{
 }
 
 func init() {
-	mcpCmd.Flags().BoolVar(&mcpReadOnly, "read-only", false, "Enforce read-only destructive command policy for all MCP ssh_exec calls")
+	mcpCmd.Flags().BoolVar(&mcpReadOnly, "read-only", false, "Enforce read-only destructive command policy for all MCP calls")
 	RootCmd.AddCommand(mcpCmd)
 }

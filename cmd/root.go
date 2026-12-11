@@ -32,10 +32,17 @@ var (
 	cfgFile        string
 	command        string
 	script         string
+	uploadSpec     string
 	stdinData      string
 	sshUser        string
 	key            string
 	agentsocket    string
+	jumpHost       string
+	sshConfigFile  string
+	knownHostsFile string
+	strictHostKey  bool
+	retries        int
+	dedupe         bool
 	port           int
 	machines       []string
 	groups         []string
@@ -53,19 +60,23 @@ var (
 // RootCmd Main root initializer command
 var RootCmd = &cobra.Command{
 	Use:   "sshrunner",
-	Short: "Agent-friendly parallel SSH command and script runner",
-	Long: `Sshrunner runs SSH commands or scripts across multiple servers with
-structured JSON/JSONL output, safety guardrails, host groups, and an MCP server.
+	Short: "Agent-friendly parallel SSH command, script, and file runner",
+	Long: `Sshrunner runs SSH commands, scripts, or file uploads across multiple servers
+with structured JSON/JSONL output, output deduplication, ProxyJump bastion support,
+known_hosts verification, safety guardrails, host groups, and a built-in MCP server.
 
 Examples:
   # Run a command across two hosts
   $ sshrunner -c "uptime" -m 10.0.0.1,10.0.0.2
 
-  # Agent-friendly structured JSON output with read-only guardrail and canary
-  $ sshrunner -c "df -h" --group prod-web --output json --read-only --canary 1
+  # Agent-friendly structured JSON output with deduplication, read-only guardrail, and canary
+  $ sshrunner -c "df -h" --group prod-web --output json --dedupe --read-only --canary 1
 
-  # Execute a local script remotely without shell quoting headaches
-  $ sshrunner --script ./diagnose.sh -m host1,host2 --output json
+  # Execute a local script via a bastion jump host with retries
+  $ sshrunner --script ./diagnose.sh -m 10.0.1.10 --jump ubuntu@bastion:22 --retries 2 --output json
+
+  # Upload a file across a host group and verify permissions
+  $ sshrunner --upload ./app.conf:/etc/app/app.conf -c "ls -l /etc/app/app.conf" --group prod-web
 
   # Start the built-in Model Context Protocol (MCP) server over stdio
   $ sshrunner mcp
@@ -103,10 +114,17 @@ func buildExecOptions(cmd *cobra.Command) ([]func(*exec.Options), string, error)
 	p := viper.GetInt("sshrunner.port")
 	c := viper.GetString("sshrunner.command")
 	scr := viper.GetString("sshrunner.script")
+	upl := viper.GetString("sshrunner.upload")
 	std := viper.GetString("sshrunner.stdin")
 	k := viper.GetString("sshrunner.key")
 	useAg := viper.GetBool("sshrunner.useagent")
 	agSock := viper.GetString("sshrunner.agentsocket")
+	jmp := viper.GetString("sshrunner.jump")
+	sshCfg := viper.GetString("sshrunner.ssh_config")
+	khFile := viper.GetString("sshrunner.known_hosts")
+	strictHK := viper.GetBool("sshrunner.strict_host_key")
+	ret := viper.GetInt("sshrunner.retries")
+	ded := viper.GetBool("sshrunner.dedupe")
 	tSec := viper.GetInt("sshrunner.timeout")
 	conc := viper.GetInt("sshrunner.concurrency")
 	maxBytes := viper.GetInt("sshrunner.max_output_bytes")
@@ -132,6 +150,9 @@ func buildExecOptions(cmd *cobra.Command) ([]func(*exec.Options), string, error)
 		if payload.Script != "" {
 			scr = payload.Script
 		}
+		if payload.Upload != "" {
+			upl = payload.Upload
+		}
 		if payload.Stdin != "" {
 			std = payload.Stdin
 		}
@@ -149,6 +170,24 @@ func buildExecOptions(cmd *cobra.Command) ([]func(*exec.Options), string, error)
 		}
 		if payload.AgentSocket != "" {
 			agSock = payload.AgentSocket
+		}
+		if payload.JumpHost != "" {
+			jmp = payload.JumpHost
+		}
+		if payload.SSHConfigFile != "" {
+			sshCfg = payload.SSHConfigFile
+		}
+		if payload.KnownHostsFile != "" {
+			khFile = payload.KnownHostsFile
+		}
+		if payload.StrictHostKey != nil {
+			strictHK = *payload.StrictHostKey
+		}
+		if payload.Retries > 0 {
+			ret = payload.Retries
+		}
+		if payload.Dedupe != nil {
+			ded = *payload.Dedupe
 		}
 		if payload.TimeoutSeconds > 0 {
 			tSec = payload.TimeoutSeconds
@@ -191,10 +230,17 @@ func buildExecOptions(cmd *cobra.Command) ([]func(*exec.Options), string, error)
 		exec.Port(p),
 		exec.Cmd(c),
 		exec.Script(scr),
+		exec.Upload(upl),
 		exec.Stdin(std),
 		exec.Key(k),
 		exec.UseAgent(useAg),
 		exec.AgentSocket(agSock),
+		exec.JumpHost(jmp),
+		exec.SSHConfigFile(sshCfg),
+		exec.KnownHostsFile(khFile),
+		exec.StrictHostKey(strictHK),
+		exec.Retries(ret),
+		exec.Dedupe(ded),
 		exec.Timeout(time.Duration(tSec)*time.Second),
 		exec.Concurrency(conc),
 		exec.MaxOutputBytes(maxBytes),
@@ -243,7 +289,7 @@ func init() {
 	RootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.sshrunner.yaml)")
 
 	// Target & execution flags
-	RootCmd.Flags().StringSliceVarP(&machines, "machines", "m", []string{}, "Hosts to run command on (host or host:port)")
+	RootCmd.Flags().StringSliceVarP(&machines, "machines", "m", []string{}, "Hosts to run command on (host, alias, or host:port)")
 	_ = viper.BindPFlag("sshrunner.machines", RootCmd.Flags().Lookup("machines"))
 
 	RootCmd.Flags().StringSliceVarP(&groups, "group", "g", []string{}, "Named host groups from config file (sshrunner.groups.<name>)")
@@ -257,6 +303,9 @@ func init() {
 
 	RootCmd.Flags().StringVar(&script, "script", "", "Local script file to execute remotely over SSH")
 	_ = viper.BindPFlag("sshrunner.script", RootCmd.Flags().Lookup("script"))
+
+	RootCmd.Flags().StringVar(&uploadSpec, "upload", "", "Upload local file to remote path (format: local_path:remote_path)")
+	_ = viper.BindPFlag("sshrunner.upload", RootCmd.Flags().Lookup("upload"))
 
 	RootCmd.Flags().StringVar(&stdinData, "stdin", "", "Standard input string to pipe to the remote command")
 	_ = viper.BindPFlag("sshrunner.stdin", RootCmd.Flags().Lookup("stdin"))
@@ -273,9 +322,27 @@ func init() {
 	RootCmd.Flags().StringVarP(&agentsocket, "agentsocket", "s", os.Getenv("SSH_AUTH_SOCK"), "Socket for the SSH agent")
 	_ = viper.BindPFlag("sshrunner.agentsocket", RootCmd.Flags().Lookup("agentsocket"))
 
+	RootCmd.Flags().StringVarP(&jumpHost, "jump", "J", "", "Connect via ProxyJump / bastion host ([user@]host[:port])")
+	_ = viper.BindPFlag("sshrunner.jump", RootCmd.Flags().Lookup("jump"))
+
+	RootCmd.Flags().StringVar(&sshConfigFile, "ssh-config", "", "Path to OpenSSH config file (defaults to ~/.ssh/config)")
+	_ = viper.BindPFlag("sshrunner.ssh_config", RootCmd.Flags().Lookup("ssh-config"))
+
+	RootCmd.Flags().StringVar(&knownHostsFile, "known-hosts", "", "Path to known_hosts file (enables host key verification)")
+	_ = viper.BindPFlag("sshrunner.known_hosts", RootCmd.Flags().Lookup("known-hosts"))
+
+	RootCmd.Flags().BoolVar(&strictHostKey, "strict-host-key", false, "Verify host keys against ~/.ssh/known_hosts")
+	_ = viper.BindPFlag("sshrunner.strict_host_key", RootCmd.Flags().Lookup("strict-host-key"))
+
 	// Agentic & reliability flags
 	RootCmd.Flags().StringVarP(&outputFormat, "output", "o", "text", "Output format: text, json, or jsonl")
 	_ = viper.BindPFlag("sshrunner.output", RootCmd.Flags().Lookup("output"))
+
+	RootCmd.Flags().BoolVar(&dedupe, "dedupe", false, "Group identical host outputs into unique_outputs to highlight fleet outliers")
+	_ = viper.BindPFlag("sshrunner.dedupe", RootCmd.Flags().Lookup("dedupe"))
+
+	RootCmd.Flags().IntVarP(&retries, "retries", "r", 0, "Number of retries on transient connection or timeout errors")
+	_ = viper.BindPFlag("sshrunner.retries", RootCmd.Flags().Lookup("retries"))
 
 	RootCmd.Flags().IntVarP(&timeoutSec, "timeout", "t", 10, "Per-host connection and command timeout in seconds")
 	_ = viper.BindPFlag("sshrunner.timeout", RootCmd.Flags().Lookup("timeout"))
@@ -286,7 +353,7 @@ func init() {
 	RootCmd.Flags().IntVar(&maxOutputBytes, "max-output-bytes", 65536, "Maximum bytes captured per stream (stdout/stderr) per host")
 	_ = viper.BindPFlag("sshrunner.max_output_bytes", RootCmd.Flags().Lookup("max-output-bytes"))
 
-	RootCmd.Flags().BoolVar(&readOnly, "read-only", false, "Block destructive commands (rm -rf, mkfs, reboot, systemctl stop, etc.)")
+	RootCmd.Flags().BoolVar(&readOnly, "read-only", false, "Block destructive commands and file uploads")
 	_ = viper.BindPFlag("sshrunner.read_only", RootCmd.Flags().Lookup("read-only"))
 
 	RootCmd.Flags().BoolVar(&dryRun, "dry-run", false, "Validate policy and resolve targets without opening SSH connections")
@@ -316,7 +383,6 @@ func initConfig() {
 
 	if err := viper.ReadInConfig(); err == nil {
 		if viper.GetString("sshrunner.output") == "text" {
-			// Send config notice to stderr so stdout remains clean for pipes/JSON
 			fmt.Fprintln(os.Stderr, "Using config file:", viper.ConfigFileUsed())
 		}
 	}

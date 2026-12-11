@@ -24,6 +24,11 @@ type Defaults struct {
 	Key            string
 	UseAgent       bool
 	AgentSocket    string
+	JumpHost       string
+	SSHConfigFile  string
+	KnownHostsFile string
+	StrictHostKey  bool
+	Retries        int
 	ReadOnly       bool
 	TimeoutSeconds int
 	Concurrency    int
@@ -77,17 +82,38 @@ type sshExecArgs struct {
 	Groups         []string `json:"groups"`
 	Command        string   `json:"command"`
 	Script         string   `json:"script"`
+	Upload         string   `json:"upload"`
 	Stdin          string   `json:"stdin"`
 	User           string   `json:"user"`
 	Port           int      `json:"port"`
 	Key            string   `json:"key"`
 	UseAgent       *bool    `json:"use_agent"`
 	AgentSocket    string   `json:"agent_socket"`
+	JumpHost       string   `json:"jump_host"`
+	StrictHostKey  *bool    `json:"strict_host_key"`
+	Retries        int      `json:"retries"`
+	Dedupe         bool     `json:"dedupe"`
 	TimeoutSeconds int      `json:"timeout_seconds"`
 	Concurrency    int      `json:"concurrency"`
 	MaxOutputBytes int      `json:"max_output_bytes"`
 	ReadOnly       *bool    `json:"read_only"`
 	DryRun         bool     `json:"dry_run"`
+	Canary         int      `json:"canary"`
+}
+
+type sshUploadArgs struct {
+	Machines       []string `json:"machines"`
+	Groups         []string `json:"groups"`
+	LocalPath      string   `json:"local_path"`
+	RemotePath     string   `json:"remote_path"`
+	Command        string   `json:"command"`
+	User           string   `json:"user"`
+	Port           int      `json:"port"`
+	Key            string   `json:"key"`
+	UseAgent       *bool    `json:"use_agent"`
+	JumpHost       string   `json:"jump_host"`
+	Retries        int      `json:"retries"`
+	TimeoutSeconds int      `json:"timeout_seconds"`
 	Canary         int      `json:"canary"`
 }
 
@@ -99,13 +125,14 @@ type sshCheckArgs struct {
 	Key            string   `json:"key"`
 	UseAgent       *bool    `json:"use_agent"`
 	AgentSocket    string   `json:"agent_socket"`
+	JumpHost       string   `json:"jump_host"`
+	Retries        int      `json:"retries"`
 	TimeoutSeconds int      `json:"timeout_seconds"`
 }
 
 // Serve reads newline-delimited JSON-RPC 2.0 MCP requests from r and writes responses to w.
 func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	scanner := bufio.NewScanner(r)
-	// Allow up to 4MB request lines
 	buf := make([]byte, 0, 64*1024)
 	scanner.Buffer(buf, 4*1024*1024)
 
@@ -133,7 +160,6 @@ func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 			continue
 		}
 
-		// Notifications have no ID and do not expect a response
 		if len(req.ID) == 0 {
 			continue
 		}
@@ -213,25 +239,53 @@ func (s *Server) toolDefinitions() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "ssh_exec",
-			"description": "Execute a shell command or local script across one or more SSH hosts or named inventory groups. Returns structured per-host stdout, stderr, exit code, duration, and error classification.",
+			"description": "Execute a shell command, local script, or file upload across one or more SSH hosts or named inventory groups. Supports output deduplication, ProxyJump bastion hosts, retries, and safety guardrails.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"machines":         map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Target hosts (e.g. ['10.0.0.1', 'host2:2222'])"},
+					"machines":         map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Target hosts (e.g. ['10.0.0.1', 'web-alias', 'host2:2222'])"},
 					"groups":           map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Named host groups from ~/.sshrunner.yaml"},
 					"command":          map[string]any{"type": "string", "description": "Shell command to run remotely"},
 					"script":           map[string]any{"type": "string", "description": "Local script file path to run remotely"},
+					"upload":           map[string]any{"type": "string", "description": "Upload local file to remote path ('local_path:remote_path')"},
 					"stdin":            map[string]any{"type": "string", "description": "Standard input string passed to remote command"},
 					"user":             map[string]any{"type": "string", "description": "SSH username override"},
 					"port":             map[string]any{"type": "integer", "description": "Default SSH port override"},
 					"key":              map[string]any{"type": "string", "description": "Path to SSH private key override"},
 					"use_agent":        map[string]any{"type": "boolean", "description": "Use SSH agent for authentication"},
+					"jump_host":        map[string]any{"type": "string", "description": "Bastion / ProxyJump host ('[user@]host[:port]')"},
+					"strict_host_key":  map[string]any{"type": "boolean", "description": "Verify host keys against known_hosts"},
+					"retries":          map[string]any{"type": "integer", "description": "Retries on transient connection/timeout failures"},
+					"dedupe":           map[string]any{"type": "boolean", "description": "Group identical host outputs into unique_outputs"},
 					"timeout_seconds":  map[string]any{"type": "integer", "description": "Per-host timeout in seconds (default 10)"},
 					"concurrency":      map[string]any{"type": "integer", "description": "Max parallel SSH connections (default 20)"},
 					"max_output_bytes": map[string]any{"type": "integer", "description": "Max bytes captured per stream per host (default 65536)"},
-					"read_only":        map[string]any{"type": "boolean", "description": "Block destructive commands (rm -rf, reboot, mkfs, systemctl stop, etc.)"},
+					"read_only":        map[string]any{"type": "boolean", "description": "Block destructive commands and file uploads"},
 					"dry_run":          map[string]any{"type": "boolean", "description": "Validate policy and resolve targets without connecting"},
 					"canary":           map[string]any{"type": "integer", "description": "Run on N canary hosts first; abort remaining hosts if any canary fails"},
+				},
+			},
+		},
+		{
+			"name":        "ssh_upload",
+			"description": "Upload a local file to a remote path across one or more SSH hosts or named inventory groups, with optional post-upload command execution.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"local_path", "remote_path"},
+				"properties": map[string]any{
+					"machines":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Target hosts"},
+					"groups":          map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Named host groups"},
+					"local_path":      map[string]any{"type": "string", "description": "Path to local file to upload"},
+					"remote_path":     map[string]any{"type": "string", "description": "Destination path on remote hosts"},
+					"command":         map[string]any{"type": "string", "description": "Optional post-upload command to run"},
+					"user":            map[string]any{"type": "string", "description": "SSH username override"},
+					"port":            map[string]any{"type": "integer", "description": "Default SSH port override"},
+					"key":             map[string]any{"type": "string", "description": "Path to SSH private key override"},
+					"use_agent":       map[string]any{"type": "boolean", "description": "Use SSH agent"},
+					"jump_host":       map[string]any{"type": "string", "description": "Bastion / ProxyJump host"},
+					"retries":         map[string]any{"type": "integer", "description": "Retries on transient errors"},
+					"timeout_seconds": map[string]any{"type": "integer", "description": "Timeout in seconds"},
+					"canary":          map[string]any{"type": "integer", "description": "Canary host count"},
 				},
 			},
 		},
@@ -255,6 +309,8 @@ func (s *Server) toolDefinitions() []map[string]any {
 					"port":            map[string]any{"type": "integer", "description": "Default SSH port override"},
 					"key":             map[string]any{"type": "string", "description": "SSH private key path override"},
 					"use_agent":       map[string]any{"type": "boolean", "description": "Use SSH agent"},
+					"jump_host":       map[string]any{"type": "string", "description": "Bastion / ProxyJump host"},
+					"retries":         map[string]any{"type": "integer", "description": "Retries on transient errors"},
 					"timeout_seconds": map[string]any{"type": "integer", "description": "Timeout in seconds (default 5)"},
 				},
 			},
@@ -285,6 +341,31 @@ func (s *Server) callTool(ctx context.Context, params callToolParams) callToolRe
 		}
 		return s.runSSHExec(ctx, args)
 
+	case "ssh_upload":
+		var args sshUploadArgs
+		if len(params.Arguments) > 0 {
+			if err := json.Unmarshal(params.Arguments, &args); err != nil {
+				return errorToolResult("invalid ssh_upload arguments: " + err.Error())
+			}
+		}
+		if args.LocalPath == "" || args.RemotePath == "" {
+			return errorToolResult("ssh_upload requires both local_path and remote_path")
+		}
+		return s.runSSHExec(ctx, sshExecArgs{
+			Machines:       args.Machines,
+			Groups:         args.Groups,
+			Upload:         args.LocalPath + ":" + args.RemotePath,
+			Command:        args.Command,
+			User:           args.User,
+			Port:           args.Port,
+			Key:            args.Key,
+			UseAgent:       args.UseAgent,
+			JumpHost:       args.JumpHost,
+			Retries:        args.Retries,
+			TimeoutSeconds: args.TimeoutSeconds,
+			Canary:         args.Canary,
+		})
+
 	case "ssh_check_connectivity":
 		var args sshCheckArgs
 		if len(params.Arguments) > 0 {
@@ -305,6 +386,8 @@ func (s *Server) callTool(ctx context.Context, params callToolParams) callToolRe
 			Key:            args.Key,
 			UseAgent:       args.UseAgent,
 			AgentSocket:    args.AgentSocket,
+			JumpHost:       args.JumpHost,
+			Retries:        args.Retries,
 			TimeoutSeconds: tSec,
 		})
 
@@ -319,6 +402,11 @@ func (s *Server) runSSHExec(ctx context.Context, args sshExecArgs) callToolResul
 	k := s.Defaults.Key
 	useAg := s.Defaults.UseAgent
 	agSock := s.Defaults.AgentSocket
+	jmp := s.Defaults.JumpHost
+	sshCfg := s.Defaults.SSHConfigFile
+	khFile := s.Defaults.KnownHostsFile
+	strictHK := s.Defaults.StrictHostKey
+	ret := s.Defaults.Retries
 	ro := s.Defaults.ReadOnly
 	tSec := s.Defaults.TimeoutSeconds
 	conc := s.Defaults.Concurrency
@@ -361,6 +449,15 @@ func (s *Server) runSSHExec(ctx context.Context, args sshExecArgs) callToolResul
 	if args.AgentSocket != "" {
 		agSock = args.AgentSocket
 	}
+	if args.JumpHost != "" {
+		jmp = args.JumpHost
+	}
+	if args.StrictHostKey != nil {
+		strictHK = *args.StrictHostKey
+	}
+	if args.Retries > 0 {
+		ret = args.Retries
+	}
 	if args.ReadOnly != nil {
 		ro = *args.ReadOnly
 	}
@@ -380,10 +477,17 @@ func (s *Server) runSSHExec(ctx context.Context, args sshExecArgs) callToolResul
 		exec.Port(p),
 		exec.Cmd(args.Command),
 		exec.Script(args.Script),
+		exec.Upload(args.Upload),
 		exec.Stdin(args.Stdin),
 		exec.Key(k),
 		exec.UseAgent(useAg),
 		exec.AgentSocket(agSock),
+		exec.JumpHost(jmp),
+		exec.SSHConfigFile(sshCfg),
+		exec.KnownHostsFile(khFile),
+		exec.StrictHostKey(strictHK),
+		exec.Retries(ret),
+		exec.Dedupe(args.Dedupe),
 		exec.Timeout(time.Duration(tSec)*time.Second),
 		exec.Concurrency(conc),
 		exec.MaxOutputBytes(maxBytes),

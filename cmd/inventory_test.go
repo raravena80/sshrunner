@@ -109,4 +109,3 @@ func TestBuildExecOptionsAndSchema(t *testing.T) {
 		t.Fatalf("inventoryCmd failed: %v", err)
 	}
 }
-

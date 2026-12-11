@@ -72,8 +72,8 @@ func TestMCPServer(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil {
 		t.Fatalf("failed to unmarshal tools/list response: %v", err)
 	}
-	if len(listResp.Result.Tools) != 3 {
-		t.Fatalf("expected 3 MCP tools, got %d", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 4 {
+		t.Fatalf("expected 4 MCP tools, got %d", len(listResp.Result.Tools))
 	}
 
 	// Verify dry_run ssh_exec (id=4)

@@ -478,4 +478,128 @@ func TestExecuteStructuredAndGuardrails(t *testing.T) {
 			t.Fatalf("expected hostLine.OK true, got %+v", hostLine)
 		}
 	})
+
+	t.Run("SSH config alias resolution", func(t *testing.T) {
+		sshCfgFile := filepath.Join(tmpDir, "ssh_config")
+		cfgContent := fmt.Sprintf(`
+# Sample ssh_config
+Host my-prod-alias prod-*
+    HostName 127.0.0.1
+    User aliasuser
+    Port %d
+    IdentityFile %s
+`, testServerPort, keyPath)
+		if err := os.WriteFile(sshCfgFile, []byte(cfgContent), 0600); err != nil {
+			t.Fatal(err)
+		}
+
+		rep := Execute(context.Background(),
+			Machines([]string{"my-prod-alias"}),
+			SSHConfigFile(sshCfgFile),
+			Cmd("ls"),
+		)
+		if !rep.OK {
+			t.Fatalf("expected ssh_config alias execution to succeed, got %+v", rep)
+		}
+		if rep.Results[0].ResolvedHost != "127.0.0.1" || rep.Results[0].Port != testServerPort {
+			t.Fatalf("unexpected resolved host/port: %+v", rep.Results[0])
+		}
+		if !strings.Contains(rep.Results[0].Stdout, "public key used by aliasuser") {
+			t.Fatalf("expected user from ssh_config (aliasuser), got stdout: %s", rep.Results[0].Stdout)
+		}
+	})
+
+	t.Run("KnownHosts verification blocks unknown host key", func(t *testing.T) {
+		khFile := filepath.Join(tmpDir, "known_hosts")
+		// Write a valid known_hosts entry for a different IP (192.0.2.1) so 127.0.0.1 is unknown
+		pubLine := fmt.Sprintf("192.0.2.1 %s", string(ssh.MarshalAuthorizedKey(testPublicKeys["rsa"])))
+		if err := os.WriteFile(khFile, []byte(pubLine), 0600); err != nil {
+			t.Fatal(err)
+		}
+
+		rep := Execute(context.Background(),
+			Machines([]string{"127.0.0.1"}),
+			Port(testServerPort),
+			User("testuser"),
+			Key(keyPath),
+			KnownHostsFile(khFile),
+			StrictHostKey(true),
+			Cmd("ls"),
+		)
+		if rep.OK || rep.Results[0].ErrorCategory != ErrorHostKeyMismatch {
+			t.Fatalf("expected host_key_mismatch error category, got %+v", rep.Results[0])
+		}
+	})
+
+	t.Run("Output deduplication groups identical outputs", func(t *testing.T) {
+		hostOK := fmt.Sprintf("127.0.0.1:%d", testServerPort)
+		rep := Execute(context.Background(),
+			Machines([]string{hostOK, "localhost:" + fmt.Sprint(testServerPort)}),
+			User("testuser"),
+			Key(keyPath),
+			Cmd("ls"),
+			Dedupe(true),
+		)
+		if !rep.OK {
+			t.Fatalf("expected OK, got %+v", rep)
+		}
+		if rep.Summary.UniqueOutputCount != 1 || len(rep.UniqueOutputs) != 1 || rep.UniqueOutputs[0].Count != 2 {
+			t.Fatalf("expected 1 unique output group with count 2, got summary=%+v groups=%+v", rep.Summary, rep.UniqueOutputs)
+		}
+		var textBuf bytes.Buffer
+		if err := FormatReport(&textBuf, rep, "text"); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(textBuf.String(), "=== [2 hosts:") {
+			t.Fatalf("expected deduplicated text header, got: %s", textBuf.String())
+		}
+	})
+
+	t.Run("Upload local file to remote host and block in read-only mode", func(t *testing.T) {
+		srcFile := filepath.Join(tmpDir, "upload_src.txt")
+		dstFile := filepath.Join(tmpDir, "upload_dst.txt")
+		if err := os.WriteFile(srcFile, []byte("uploaded payload"), 0640); err != nil {
+			t.Fatal(err)
+		}
+
+		// Read-only should block upload
+		roRep := Execute(context.Background(),
+			Machines([]string{"127.0.0.1"}),
+			Port(testServerPort),
+			User("testuser"),
+			Key(keyPath),
+			Upload(srcFile+":"+dstFile),
+			ReadOnly(true),
+		)
+		if roRep.OK || roRep.Results[0].ErrorCategory != ErrorPolicyBlocked {
+			t.Fatalf("expected upload to be blocked in read-only mode, got %+v", roRep)
+		}
+
+		// Normal upload succeeds
+		upRep := Execute(context.Background(),
+			Machines([]string{"127.0.0.1"}),
+			Port(testServerPort),
+			User("testuser"),
+			Key(keyPath),
+			Upload(srcFile+":"+dstFile),
+		)
+		if !upRep.OK || !strings.Contains(upRep.Results[0].Stdout, "uploaded 16 bytes") {
+			t.Fatalf("expected upload to succeed, got %+v", upRep.Results[0])
+		}
+	})
+
+	t.Run("Retries record attempts on transient failure", func(t *testing.T) {
+		rep := Execute(context.Background(),
+			Machines([]string{"127.0.0.1:1"}),
+			User("testuser"),
+			Key(keyPath),
+			Cmd("ls"),
+			Retries(2),
+			RetryDelay(10*time.Millisecond),
+			Timeout(200*time.Millisecond),
+		)
+		if rep.OK || rep.Results[0].Attempts != 3 {
+			t.Fatalf("expected 3 total attempts (1 + 2 retries), got %+v", rep.Results[0])
+		}
+	})
 }
