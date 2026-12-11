@@ -1,0 +1,7 @@
+workdir/
+cover/
+sshrunner
+*.cover
+*.out
+*.test
+.DS_Store

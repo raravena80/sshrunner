@@ -1,38 +1,16 @@
-version: 2
+version: 2.1
 jobs:
   build:
-    working_directory: /go/src/github.com/raravena80/sshrunner
     docker:
-      - image: circleci/golang:1.10
-    environment:
-      TEST_RESULTS: /tmp/test-results
-      DEP_VERSION: 0.3.2
+      - image: cimg/go:1.23
     steps:
       - checkout
       - run:
-          name: Test Results Dir
-          command: mkdir -p $TEST_RESULTS
+          name: Run unit tests
+          command: go test -v -race ./...
       - run:
-          name: Get Godep
-          command: |
-            curl -L -s https://github.com/golang/dep/releases/download/v${DEP_VERSION}/dep-linux-amd64 -o $GOPATH/bin/dep
-            chmod +x $GOPATH/bin/dep
-      - run:
-          name: Get all dependencies
-          command: |
-            go get github.com/jstemmer/go-junit-report
-            go get golang.org/x/tools/cmd/cover
-            go get github.com/mattn/goveralls
-            go get github.com/raravena80/gotestsshagent
-            dep ensure
-      - run:
-          name: Run unit tests and coverage
-          command: |
-            trap "go-junit-report <${TEST_RESULTS}/go-test.out > ${TEST_RESULTS}/go-test-report.xml" EXIT
-            make circle COVERALLS_TOKEN=$COVERALLS_TOKEN | tee ${TEST_RESULTS}/go-test.out
-      - run: make
-      - store_test_results:
-          path: /tmp/test-results
+          name: Build binary
+          command: make build
 
 workflows:
   version: 2

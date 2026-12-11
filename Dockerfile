@@ -1,21 +1,14 @@
-FROM alpine:latest
-MAINTAINER Ricardo Aravena <raravena@branch.io>
+FROM golang:1.23-alpine AS builder
 
-ENV PATH $PATH:/go/bin:/usr/local/go/bin
-ENV GOPATH /go
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
 
-RUN	apk add --no-cache ca-certificates
+COPY . .
+RUN CGO_ENABLED=0 go build -ldflags "-s -w" -o /out/sshrunner .
 
-COPY . /go/src/github.com/raravena80/sshrunner
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates openssh-client
+COPY --from=builder /out/sshrunner /usr/bin/sshrunner
 
-RUN set -x \
-	&& apk add --no-cache --virtual .deps \
-		gcc libc-dev git libgcc go \
-	&& cd /go/src/github.com/raravena80/sshrunner \
-        && go get ./... \
-	&& CGO_ENABLED=0 go build -o /usr/bin/sshrunner . \
-	&& apk del .deps \
-	&& rm -rf /go \
-	&& echo "Build Finished."
-
-ENTRYPOINT [ "sshrunner" ]
+ENTRYPOINT ["sshrunner"]

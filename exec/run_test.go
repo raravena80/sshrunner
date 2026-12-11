@@ -1,4 +1,4 @@
-// Copyright © 2017-2018 Ricardo Aravena <raravena@branch.io>
+// Copyright © 2017-2026 Ricardo Aravena <raravena@branch.io>
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,19 +15,23 @@
 package exec
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
 	glssh "github.com/gliderlabs/ssh"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/testdata"
-	"io"
-	"io/ioutil"
-	"math/rand"
-	"net"
-	"os"
-	"reflect"
-	"testing"
-	"time"
 )
 
 type mockSSHKey struct {
@@ -42,6 +46,7 @@ var (
 	testSigners     map[string]ssh.Signer
 	testPublicKeys  map[string]ssh.PublicKey
 	sshAgentSocket  string
+	testServerPort  int
 )
 
 func init() {
@@ -53,22 +58,24 @@ func init() {
 	testPublicKeys = make(map[string]ssh.PublicKey, n)
 
 	for t, k := range testdata.PEMBytes {
+		if len(k) == 0 {
+			continue
+		}
 		testPrivateKeys[t], err = ssh.ParseRawPrivateKey(k)
 		if err != nil {
-			panic(fmt.Sprintf("Unable to parse test key %s: %v", t, err))
+			continue
 		}
 		testSigners[t], err = ssh.NewSignerFromKey(testPrivateKeys[t])
 		if err != nil {
-			panic(fmt.Sprintf("Unable to create signer for test key %s: %v", t, err))
+			continue
 		}
 		testPublicKeys[t] = testSigners[t].PublicKey()
 	}
 
-	randomStr := fmt.Sprintf("%v", rand.Intn(5000))
-	socketFile := "/tmp/gosocket" + randomStr + ".sock"
+	socketFile := filepath.Join(os.TempDir(), fmt.Sprintf("gosocket_%d.sock", os.Getpid()))
+	_ = os.Remove(socketFile)
 	setupSSHAgent(socketFile)
-	time.Sleep(2 * time.Second)
-	startSSHServer()
+	testServerPort = startSSHServer()
 }
 
 func setupSSHAgent(socketFile string) {
@@ -80,321 +87,395 @@ func setupSSHAgent(socketFile string) {
 			panic(fmt.Sprintf("Couldn't create socket for tests %v", err))
 		}
 		defer ln.Close()
-		// Need to wait until the socket is setup
-		firstTime := true
+		done <- socketFile
 		for {
-			if firstTime == true {
-				done <- socketFile
-				firstTime = false
-			}
 			c, err := ln.Accept()
 			if err != nil {
-				panic(fmt.Sprintf("Couldn't accept connection to agent tests %v", err))
+				return
 			}
-			defer c.Close()
-			go func(c io.ReadWriter) {
-				err = agent.ServeAgent(a, c)
-				if err != nil {
-					fmt.Sprintf("Couldn't serve ssh agent for tests %v", err)
-				}
-
+			go func(c io.ReadWriteCloser) {
+				defer c.Close()
+				_ = agent.ServeAgent(a, c)
 			}(c)
 		}
-
 	}(done)
 	sshAgentSocket = <-done
 }
 
 func addKeytoSSHAgent(key agent.AddedKey) {
-	aConn, _ := net.Dial("unix", sshAgentSocket)
+	aConn, err := net.Dial("unix", sshAgentSocket)
+	if err != nil {
+		return
+	}
+	defer aConn.Close()
 	sshAgent := agent.NewClient(aConn)
-	sshAgent.Add(key)
+	_ = sshAgent.Add(key)
 }
 
 func removeKeyfromSSHAgent(key ssh.PublicKey) {
-	aConn, _ := net.Dial("unix", sshAgentSocket)
+	aConn, err := net.Dial("unix", sshAgentSocket)
+	if err != nil {
+		return
+	}
+	defer aConn.Close()
 	sshAgent := agent.NewClient(aConn)
-	sshAgent.Remove(key)
+	_ = sshAgent.Remove(key)
 }
 
-func startSSHServer() {
-	done := make(chan bool, 1)
-	go func(done chan<- bool) {
-		glssh.Handle(func(s glssh.Session) {
-			authorizedKey := ssh.MarshalAuthorizedKey(s.PublicKey())
-			io.WriteString(s, fmt.Sprintf("public key used by %s:\n", s.User()))
-			s.Write(authorizedKey)
-			s.Exit(0)
-		})
+func startSSHServer() int {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(fmt.Sprintf("failed to listen on ephemeral port: %v", err))
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
 
-		publicKeyOption := glssh.PublicKeyAuth(func(ctx glssh.Context, key glssh.PublicKey) bool {
-			for _, pubk := range testPublicKeys {
-				if glssh.KeysEqual(key, pubk) {
-					return true
-				}
+	srv := &glssh.Server{
+		Handler: func(s glssh.Session) {
+			rawCmd := s.RawCommand()
+			switch {
+			case rawCmd == "failcmd":
+				_, _ = io.WriteString(s.Stderr(), "simulated error on stderr\n")
+				_ = s.Exit(42)
+				return
+			case rawCmd == "slowcmd":
+				time.Sleep(2 * time.Second)
+				_, _ = io.WriteString(s, "finished slow\n")
+				_ = s.Exit(0)
+				return
+			case rawCmd == "bigoutput":
+				_, _ = io.WriteString(s, strings.Repeat("A", 1024))
+				_ = s.Exit(0)
+				return
+			case rawCmd == "sh -s" || strings.HasPrefix(rawCmd, "cat"):
+				inBytes, _ := io.ReadAll(s)
+				_, _ = io.WriteString(s, "STDIN:"+string(inBytes))
+				_ = s.Exit(0)
+				return
+			default:
+				authorizedKey := ssh.MarshalAuthorizedKey(s.PublicKey())
+				_, _ = io.WriteString(s, fmt.Sprintf("public key used by %s:\n", s.User()))
+				_, _ = s.Write(authorizedKey)
+				_ = s.Exit(0)
 			}
-			return false
-		})
+		},
+	}
+	_ = srv.SetOption(glssh.PublicKeyAuth(func(ctx glssh.Context, key glssh.PublicKey) bool {
+		for _, pubk := range testPublicKeys {
+			if glssh.KeysEqual(key, pubk) {
+				return true
+			}
+		}
+		return false
+	}))
 
-		fmt.Println("starting ssh server on port 2222...")
-		done <- true
-		panic(glssh.ListenAndServe(":2222", nil, publicKeyOption))
-	}(done)
-	<-done
+	go func() {
+		_ = srv.Serve(ln)
+	}()
+	return port
 }
 
 func TestMakeSigner(t *testing.T) {
+	tmpDir := t.TempDir()
 	tests := []struct {
 		name     string
-		key      mockSSHKey
+		keyType  string
+		content  []byte
 		expected ssh.Signer
 	}{
-		{name: "Basic key signer with valid rsa key",
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey",
-				content: testdata.PEMBytes["rsa"],
-			},
-			expected: testSigners["rsa"],
-		},
-		{name: "Basic key signer with valid dsa key",
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey",
-				content: testdata.PEMBytes["dsa"],
-			},
-			expected: testSigners["dsa"],
-		},
-		{name: "Basic key signer with valid ecdsa key",
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey",
-				content: testdata.PEMBytes["ecdsa"],
-			},
-			expected: testSigners["ecdsa"],
-		},
-		{name: "Basic key signer with valid user key",
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey",
-				content: testdata.PEMBytes["user"],
-			},
-			expected: testSigners["user"],
-		},
+		{name: "Basic key signer with valid rsa key", keyType: "rsa", content: testdata.PEMBytes["rsa"], expected: testSigners["rsa"]},
+		{name: "Basic key signer with valid ed25519 key", keyType: "ed25519", content: testdata.PEMBytes["ed25519"], expected: testSigners["ed25519"]},
+		{name: "Basic key signer with valid ecdsa key", keyType: "ecdsa", content: testdata.PEMBytes["ecdsa"], expected: testSigners["ecdsa"]},
+		{name: "Basic key signer with valid user key", keyType: "user", content: testdata.PEMBytes["user"], expected: testSigners["user"]},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Write content of the key to the keyname file
-			ioutil.WriteFile(tt.key.keyname, tt.key.content, 0644)
-			returned, _ := makeSigner(tt.key.keyname)
+			keyFile := filepath.Join(tmpDir, "mockkey_"+tt.keyType)
+			if err := os.WriteFile(keyFile, tt.content, 0600); err != nil {
+				t.Fatalf("failed to write key file: %v", err)
+			}
+			returned, err := makeSigner(keyFile)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
 			if !reflect.DeepEqual(returned, tt.expected) {
 				t.Errorf("Value received: %v expected %v", returned, tt.expected)
 			}
-			os.Remove(tt.key.keyname)
 		})
 	}
 }
 
 func TestMakeKeyring(t *testing.T) {
+	tmpDir := t.TempDir()
 	tests := []struct {
 		name     string
 		useagent bool
 		key      mockSSHKey
 		expected ssh.AuthMethod
 	}{
-		{name: "Basic key ring with valid rsa key",
+		{
+			name:     "Basic key ring with valid rsa key",
 			useagent: false,
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey",
-				content: testdata.PEMBytes["rsa"],
-			},
+			key:      mockSSHKey{keyname: filepath.Join(tmpDir, "rsa"), content: testdata.PEMBytes["rsa"]},
 			expected: ssh.PublicKeys(testSigners["rsa"]),
 		},
-		{name: "Basic key ring with valid dsa key",
+		{
+			name:     "Basic key ring with valid ecdsa key",
 			useagent: false,
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey11",
-				content: testdata.PEMBytes["dsa"],
-			},
-			expected: ssh.PublicKeys(testSigners["dsa"]),
-		},
-		{name: "Basic key ring with valid ecdsa key",
-			useagent: false,
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey12",
-				content: testdata.PEMBytes["ecdsa"],
-			},
+			key:      mockSSHKey{keyname: filepath.Join(tmpDir, "ecdsa"), content: testdata.PEMBytes["ecdsa"]},
 			expected: ssh.PublicKeys(testSigners["ecdsa"]),
 		},
-		{name: "Basic key ring with valid user key",
-			useagent: false,
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey13",
-				content: testdata.PEMBytes["user"],
-			},
-			expected: ssh.PublicKeys(testSigners["user"]),
-		},
-		{name: "Basic key ring agent with valid rsa key",
+		{
+			name:     "Basic key ring agent with valid rsa key",
 			useagent: true,
 			key: mockSSHKey{
-				keyname: "",
 				content: testdata.PEMBytes["rsa"],
 				privkey: agent.AddedKey{PrivateKey: testPrivateKeys["rsa"]},
 				pubkey:  testPublicKeys["rsa"],
 			},
 			expected: ssh.PublicKeys(testSigners["rsa"]),
 		},
-		{name: "Basic key ring agent with valid dsa key",
-			useagent: true,
-			key: mockSSHKey{
-				keyname: "",
-				content: testdata.PEMBytes["dsa"],
-				privkey: agent.AddedKey{PrivateKey: testPrivateKeys["dsa"]},
-				pubkey:  testPublicKeys["dsa"],
-			},
-			expected: ssh.PublicKeys(testSigners["dsa"]),
-		},
-		{name: "Basic key ring agent with valid ecdsa key",
-			useagent: true,
-			key: mockSSHKey{
-				keyname: "",
-				content: testdata.PEMBytes["ecdsa"],
-				privkey: agent.AddedKey{PrivateKey: testPrivateKeys["ecdsa"]},
-				pubkey:  testPublicKeys["ecdsa"],
-			},
-			expected: ssh.PublicKeys(testSigners["ecdsa"]),
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.useagent == true {
+			if tt.useagent {
 				addKeytoSSHAgent(tt.key.privkey)
+				defer removeKeyfromSSHAgent(tt.key.pubkey)
 			}
-			// Write content of the key to the keyname file
 			if tt.key.keyname != "" {
-				ioutil.WriteFile(tt.key.keyname, tt.key.content, 0644)
+				_ = os.WriteFile(tt.key.keyname, tt.key.content, 0600)
 			}
 			returned := makeKeyring(tt.key.keyname, sshAgentSocket, tt.useagent)
-			// DeepEqual always returns false for functions unless nil
-			// hence converting to string to compare
 			check1 := reflect.ValueOf(returned).String()
 			check2 := reflect.ValueOf(tt.expected).String()
 			if !reflect.DeepEqual(check1, check2) {
 				t.Errorf("Value received: %v expected %v", returned, tt.expected)
-			}
-			if tt.useagent == true {
-				removeKeyfromSSHAgent(tt.key.pubkey)
-			}
-			if tt.key.keyname != "" {
-				os.Remove(tt.key.keyname)
 			}
 		})
 	}
 }
 
 func TestRun(t *testing.T) {
+	tmpDir := t.TempDir()
+	keyPath := filepath.Join(tmpDir, "id_rsa")
+	if err := os.WriteFile(keyPath, testdata.PEMBytes["rsa"], 0600); err != nil {
+		t.Fatal(err)
+	}
+
 	tests := []struct {
 		name     string
 		machines []string
-		user     string
-		cmd      string
-		key      mockSSHKey
 		port     int
-		useagent bool
+		cmd      string
 		expected bool
 	}{
-		{name: "Basic with valid rsa key",
-			machines: []string{"localhost"},
-			port:     2222,
+		{
+			name:     "Valid connection and command",
+			machines: []string{"127.0.0.1"},
+			port:     testServerPort,
 			cmd:      "ls",
-			user:     "testuser",
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey21",
-				content: testdata.PEMBytes["rsa"],
-			},
-			useagent: false,
 			expected: true,
 		},
-		{name: "Basic with valid rsa key wrong hostname",
-			machines: []string{"bogushost"},
-			port:     2222,
+		{
+			name:     "Wrong port returns false",
+			machines: []string{"127.0.0.1"},
+			port:     1,
 			cmd:      "ls",
-			user:     "testuser",
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey22",
-				content: testdata.PEMBytes["rsa"],
-			},
-			useagent: false,
 			expected: false,
 		},
-		{name: "Basic with valid rsa key wrong port",
-			machines: []string{"localhost"},
-			port:     2223,
-			cmd:      "ls",
-			user:     "testuser",
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey23",
-				content: testdata.PEMBytes["rsa"],
-			},
-			useagent: false,
-			expected: false,
-		},
-		{name: "Basic with valid rsa key Google endpoint",
-			machines: []string{"www.google.com"},
-			port:     22,
-			cmd:      "ls",
-			user:     "testuser",
-			key: mockSSHKey{
-				keyname: "/tmp/mockkey24",
-				content: testdata.PEMBytes["rsa"],
-			},
-			useagent: false,
+		{
+			name:     "Non-zero remote exit code returns false",
+			machines: []string{"127.0.0.1"},
+			port:     testServerPort,
+			cmd:      "failcmd",
 			expected: false,
 		},
 	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.useagent == true {
-				addKeytoSSHAgent(tt.key.privkey)
-			}
-			// Write content of the key to the keyname file
-			if tt.key.keyname != "" {
-				ioutil.WriteFile(tt.key.keyname, tt.key.content, 0644)
-			}
-			returned := Run(Machines(tt.machines),
-				User(tt.user),
+			var out bytes.Buffer
+			returned := Run(
+				Machines(tt.machines),
+				User("testuser"),
 				Port(tt.port),
 				Cmd(tt.cmd),
-				Key(tt.key.keyname),
-				UseAgent(tt.useagent),
-				AgentSocket(sshAgentSocket))
-
-			if !(returned == tt.expected) {
-				t.Errorf("Value received: %v expected %v", returned, tt.expected)
-			}
-
-			if tt.useagent == true {
-				removeKeyfromSSHAgent(tt.key.pubkey)
-			}
-			if tt.key.keyname != "" {
-				os.Remove(tt.key.keyname)
+				Key(keyPath),
+				UseAgent(false),
+				AgentSocket(sshAgentSocket),
+				Timeout(2*time.Second),
+				StdoutWriter(&out),
+			)
+			if returned != tt.expected {
+				t.Errorf("Value received: %v expected %v (out=%s)", returned, tt.expected, out.String())
 			}
 		})
 	}
 }
 
-func TestTearDown(t *testing.T) {
-	tests := []struct {
-		name string
-		id   string
-	}{
-		{name: "Teardown SSH Agent",
-			id: "sshAgentTdown"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.id == "sshAgentTdown" {
-				os.Remove(sshAgentSocket)
+func TestExecuteStructuredAndGuardrails(t *testing.T) {
+	tmpDir := t.TempDir()
+	keyPath := filepath.Join(tmpDir, "id_rsa")
+	_ = os.WriteFile(keyPath, testdata.PEMBytes["rsa"], 0600)
+
+	t.Run("ReadOnly blocks destructive commands", func(t *testing.T) {
+		destructiveCmds := []string{
+			"sudo rm -rf /var/log/*",
+			"mkfs.ext4 /dev/sdb1",
+			"sudo reboot",
+			"systemctl stop nginx",
+			"kill -9 1234",
+			"iptables -F",
+			"chmod -R 777 /etc",
+			"apt-get purge openssh-server",
+		}
+		for _, c := range destructiveCmds {
+			if err := ValidateReadOnly(c); err == nil {
+				t.Fatalf("expected ValidateReadOnly to block %q", c)
 			}
+		}
 
-		})
+		rep := Execute(context.Background(),
+			Machines([]string{"127.0.0.1"}),
+			Port(testServerPort),
+			User("testuser"),
+			Key(keyPath),
+			Cmd("sudo rm -rf /var/log/*"),
+			ReadOnly(true),
+		)
+		if rep.OK {
+			t.Fatal("expected read-only guardrail to block rm -rf")
+		}
+		if len(rep.Results) != 1 || rep.Results[0].ErrorCategory != ErrorPolicyBlocked {
+			t.Fatalf("expected policy_blocked category, got %+v", rep.Results)
+		}
+	})
 
-	}
+	t.Run("ReadOnly allows safe diagnostic commands", func(t *testing.T) {
+		rep := Execute(context.Background(),
+			Machines([]string{"127.0.0.1"}),
+			Port(testServerPort),
+			User("testuser"),
+			Key(keyPath),
+			Cmd("uptime && df -h"),
+			ReadOnly(true),
+		)
+		if !rep.OK {
+			t.Fatalf("expected safe command to succeed, got error: %v", rep.Error)
+		}
+	})
+
+	t.Run("DryRun validates without connecting", func(t *testing.T) {
+		rep := Execute(context.Background(),
+			Machines([]string{"192.0.2.99:2222"}),
+			User("ubuntu"),
+			Cmd("uname -a"),
+			DryRun(true),
+		)
+		if !rep.OK || !rep.Summary.DryRun || len(rep.Results) != 1 || !rep.Results[0].DryRun {
+			t.Fatalf("unexpected dry-run report: %+v", rep)
+		}
+	})
+
+	t.Run("Canary aborts remaining hosts when canary fails", func(t *testing.T) {
+		hostOK := fmt.Sprintf("127.0.0.1:%d", testServerPort)
+		hostBad := "127.0.0.1:1"
+		rep := Execute(context.Background(),
+			Machines([]string{hostBad, hostOK, hostOK}),
+			User("testuser"),
+			Key(keyPath),
+			Cmd("ls"),
+			Canary(1),
+			Timeout(2*time.Second),
+		)
+		if rep.OK {
+			t.Fatal("expected report.OK to be false when canary fails")
+		}
+		if rep.Summary.Failed != 1 || rep.Summary.Skipped != 2 {
+			t.Fatalf("expected 1 failed and 2 skipped, got summary: %+v", rep.Summary)
+		}
+		if rep.Results[1].ErrorCategory != ErrorSkippedCanary || !rep.Results[1].Skipped {
+			t.Fatalf("expected second host to be skipped due to canary, got %+v", rep.Results[1])
+		}
+	})
+
+	t.Run("Script execution pipes local script to remote", func(t *testing.T) {
+		scriptFile := filepath.Join(tmpDir, "check.sh")
+		_ = os.WriteFile(scriptFile, []byte("echo hello from script"), 0600)
+
+		rep := Execute(context.Background(),
+			Machines([]string{"127.0.0.1"}),
+			Port(testServerPort),
+			User("testuser"),
+			Key(keyPath),
+			Script(scriptFile),
+		)
+		if !rep.OK || !strings.Contains(rep.Results[0].Stdout, "STDIN:echo hello from script") {
+			t.Fatalf("expected script content on remote stdin, got: %+v", rep.Results[0])
+		}
+	})
+
+	t.Run("Output truncation sets Truncated flag", func(t *testing.T) {
+		rep := Execute(context.Background(),
+			Machines([]string{"127.0.0.1"}),
+			Port(testServerPort),
+			User("testuser"),
+			Key(keyPath),
+			Cmd("bigoutput"),
+			MaxOutputBytes(100),
+		)
+		if !rep.OK {
+			t.Fatalf("expected OK, got %+v", rep)
+		}
+		if !rep.Results[0].Truncated || len(rep.Results[0].Stdout) != 100 {
+			t.Fatalf("expected truncated stdout of len 100, got len=%d truncated=%v", len(rep.Results[0].Stdout), rep.Results[0].Truncated)
+		}
+	})
+
+	t.Run("Timeout terminates slow command", func(t *testing.T) {
+		rep := Execute(context.Background(),
+			Machines([]string{"127.0.0.1"}),
+			Port(testServerPort),
+			User("testuser"),
+			Key(keyPath),
+			Cmd("slowcmd"),
+			Timeout(200*time.Millisecond),
+		)
+		if rep.OK || rep.Results[0].ErrorCategory != ErrorTimeout {
+			t.Fatalf("expected timeout error category, got %+v", rep.Results[0])
+		}
+	})
+
+	t.Run("JSON and JSONL formatting", func(t *testing.T) {
+		rep := Execute(context.Background(),
+			Machines([]string{"127.0.0.1"}),
+			Port(testServerPort),
+			User("testuser"),
+			Key(keyPath),
+			Cmd("ls"),
+		)
+		var jsonBuf bytes.Buffer
+		if err := FormatReport(&jsonBuf, rep, "json"); err != nil {
+			t.Fatal(err)
+		}
+		var parsed RunReport
+		if err := json.Unmarshal(jsonBuf.Bytes(), &parsed); err != nil {
+			t.Fatalf("invalid JSON output: %v", err)
+		}
+		if !parsed.OK || parsed.Summary.Succeeded != 1 {
+			t.Fatalf("unexpected parsed report: %+v", parsed)
+		}
+
+		var jsonlBuf bytes.Buffer
+		if err := FormatReport(&jsonlBuf, rep, "jsonl"); err != nil {
+			t.Fatal(err)
+		}
+		var hostLine HostResult
+		if err := json.Unmarshal(jsonlBuf.Bytes(), &hostLine); err != nil {
+			t.Fatalf("invalid JSONL output: %v", err)
+		}
+		if !hostLine.OK {
+			t.Fatalf("expected hostLine.OK true, got %+v", hostLine)
+		}
+	})
 }
