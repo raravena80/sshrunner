@@ -35,7 +35,7 @@ func ResolveSSHConfig(alias string, configPath string) SSHHostConfig {
 	if err != nil {
 		return SSHHostConfig{}
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	blocks := parseSSHConfig(f)
 	var merged SSHHostConfig

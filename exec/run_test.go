@@ -86,7 +86,7 @@ func setupSSHAgent(socketFile string) {
 		if err != nil {
 			panic(fmt.Sprintf("Couldn't create socket for tests %v", err))
 		}
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		done <- socketFile
 		for {
 			c, err := ln.Accept()
@@ -94,7 +94,7 @@ func setupSSHAgent(socketFile string) {
 				return
 			}
 			go func(c io.ReadWriteCloser) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				_ = agent.ServeAgent(a, c)
 			}(c)
 		}
@@ -107,7 +107,7 @@ func addKeytoSSHAgent(key agent.AddedKey) {
 	if err != nil {
 		return
 	}
-	defer aConn.Close()
+	defer func() { _ = aConn.Close() }()
 	sshAgent := agent.NewClient(aConn)
 	_ = sshAgent.Add(key)
 }
@@ -117,7 +117,7 @@ func removeKeyfromSSHAgent(key ssh.PublicKey) {
 	if err != nil {
 		return
 	}
-	defer aConn.Close()
+	defer func() { _ = aConn.Close() }()
 	sshAgent := agent.NewClient(aConn)
 	_ = sshAgent.Remove(key)
 }

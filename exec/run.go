@@ -138,11 +138,6 @@ type Options struct {
 	stdoutWriter   io.Writer
 }
 
-type executeResult struct {
-	result string
-	err    error
-}
-
 // User sets the SSH username option.
 func User(u string) func(*Options) {
 	return func(e *Options) { e.user = u }
@@ -574,7 +569,7 @@ func executeHostOnce(ctx context.Context, opt Options, machine string, baseCallb
 			return res
 		}
 		bastionClient = ssh.NewClient(jSSHConn, jChans, jReqs)
-		defer bastionClient.Close()
+		defer func() { _ = bastionClient.Close() }()
 
 		tunneledConn, err := bastionClient.Dial("tcp", addr)
 		if err != nil {
@@ -622,7 +617,7 @@ func executeHostOnce(ctx context.Context, opt Options, machine string, baseCallb
 		}
 		client = ssh.NewClient(sshConn, chans, reqs)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	// Optional file upload step before running command/script
 	if upSpec != nil {
@@ -668,7 +663,7 @@ func executeHostOnce(ctx context.Context, opt Options, machine string, baseCallb
 		res.DurationMs = time.Since(start).Milliseconds()
 		return res
 	}
-	defer session.Close()
+	defer func() { _ = session.Close() }()
 
 	stdoutBuf := &limitedBuffer{max: opt.maxOutputBytes}
 	stderrBuf := &limitedBuffer{max: opt.maxOutputBytes}
