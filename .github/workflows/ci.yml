@@ -32,8 +32,22 @@ jobs:
           test -z "$(gofmt -l .)"
           go vet ./...
 
-      - name: Run unit tests with race detector
-        run: go test -v -race -coverprofile=coverage.out ./...
+      - name: Run unit tests with race detector and coverage summary
+        run: |
+          go test -v -race -coverprofile=coverage.out ./...
+          {
+            echo "### 📊 Go Code Coverage"
+            echo ""
+            echo "\`\`\`text"
+            go tool cover -func=coverage.out
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run golangci-lint
+        if: runner.os == 'Linux'
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
 
       - name: Build binary and smoke-test CLI
         run: |

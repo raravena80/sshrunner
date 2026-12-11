@@ -1,4 +1,4 @@
-# sshrunner [![Go Report Card](https://goreportcard.com/badge/github.com/raravena80/sshrunner)](https://goreportcard.com/report/github.com/raravena80/sshrunner) [![Apache Licensed](https://img.shields.io/badge/license-Apache2.0-blue.svg)](https://raw.githubusercontent.com/raravena80/sshrunner/main/LICENSE)
+# sshrunner [![CI](https://github.com/raravena80/sshrunner/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/raravena80/sshrunner/actions/workflows/ci.yml) [![Go Reference](https://pkg.go.dev/badge/github.com/raravena80/sshrunner.svg)](https://pkg.go.dev/github.com/raravena80/sshrunner) [![Apache Licensed](https://img.shields.io/badge/license-Apache2.0-blue.svg)](https://raw.githubusercontent.com/raravena80/sshrunner/main/LICENSE)
 
 `sshrunner` is an **agent-friendly parallel SSH command, script, and file runner** with structured JSON/JSONL output, fleet output deduplication, ProxyJump bastion tunneling, `~/.ssh/config` & `known_hosts` support, safety guardrails (`--read-only`, `--dry-run`, `--canary`), named inventory groups, and a built-in **Model Context Protocol (MCP)** server.
 
