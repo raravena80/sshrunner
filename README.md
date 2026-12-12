@@ -168,12 +168,3 @@ $ sshrunner mcp --install --read-only
 ```
 
 See [SKILL.md](SKILL.md) for instructions on using `sshrunner` from Claude Code, Antigravity, Codex, or any MCP-compatible client.
-
-## Part of the Agent-Native Infrastructure Toolkit
-
-| Tool | Description | Install |
-| :--- | :--- | :--- |
-| **[`sshrunner`](https://github.com/raravena80/sshrunner)** | Parallel SSH command, script, and file runner with fleet drift diffing (`--diff`), ProxyJump bastion support, canary rollouts, and MCP server | `brew install raravena80/tap/sshrunner` |
-| **[`ya`](https://github.com/raravena80/ya)** | Parallel SSH command runner and recursive SCP file/directory copier (`ya scp -r`) with glob filtering, drift diffing, and MCP server | `brew install raravena80/tap/ya` |
-| **[`awsvm`](https://github.com/raravena80/awsvm)** | AWS configuration & environment manager with `.awsvm` local overrides, safety guardrails, and MCP server | `brew install raravena80/tap/awsvm` |
-| **[`gotestsshd`](https://github.com/raravena80/gotestsshd)** | Lightweight embeddable SSH and SCP server in Go with fault injection for integration testing | `go get github.com/raravena80/gotestsshd` |
