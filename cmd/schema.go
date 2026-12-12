@@ -11,6 +11,11 @@ import (
 type InputPayload struct {
 	Machines       []string `json:"machines,omitempty"`
 	Groups         []string `json:"groups,omitempty"`
+	HostsCmd       string   `json:"hosts_cmd,omitempty"`
+	HostsFile      string   `json:"hosts_file,omitempty"`
+	FromSSHConfig  *bool    `json:"from_ssh_config,omitempty"`
+	HostPatterns   []string `json:"host_patterns,omitempty"`
+	HostExcludes   []string `json:"host_excludes,omitempty"`
 	Command        string   `json:"command,omitempty"`
 	Script         string   `json:"script,omitempty"`
 	Upload         string   `json:"upload,omitempty"`
@@ -54,6 +59,11 @@ var schemaCmd = &cobra.Command{
 				"properties": map[string]any{
 					"machines":         map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Target hosts (host, ssh_config alias, or host:port)"},
 					"groups":           map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Named host groups from .sshrunner.yaml"},
+					"hosts_cmd":        map[string]any{"type": "string", "description": "Shell command to dynamically discover target hosts"},
+					"hosts_file":       map[string]any{"type": "string", "description": "File path (or '-' for stdin) containing target hosts"},
+					"from_ssh_config":  map[string]any{"type": "boolean", "description": "Auto-discover concrete Host entries from ~/.ssh/config"},
+					"host_patterns":    map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Include glob patterns for filtering target hosts"},
+					"host_excludes":    map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Exclude glob patterns for filtering target hosts"},
 					"command":          map[string]any{"type": "string", "description": "Command to execute remotely"},
 					"script":           map[string]any{"type": "string", "description": "Path to local script file to execute remotely"},
 					"upload":           map[string]any{"type": "string", "description": "Upload local file to remote path (local_path:remote_path)"},

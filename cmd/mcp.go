@@ -110,10 +110,20 @@ Pass --install to automatically register sshrunner in Claude Code (~/.claude.jso
 				MaxOutputBytes: viper.GetInt("sshrunner.max_output_bytes"),
 			},
 			ResolveTargets: func(machines []string, groups []string) ([]string, string, int, string, error) {
-				if len(machines) == 0 && len(groups) == 0 {
-					machines = viper.GetStringSlice("sshrunner.machines")
+				opts := DiscoveryOptions{
+					Machines:      machines,
+					Groups:        groups,
+					SSHConfigFile: viper.GetString("sshrunner.ssh_config"),
+					Includes:      viper.GetStringSlice("sshrunner.host_patterns"),
+					Excludes:      viper.GetStringSlice("sshrunner.host_excludes"),
 				}
-				return ResolveTargets(machines, groups)
+				if len(machines) == 0 && len(groups) == 0 {
+					opts.Machines = viper.GetStringSlice("sshrunner.machines")
+					opts.HostsCmd = viper.GetString("sshrunner.hosts_cmd")
+					opts.HostsFile = viper.GetString("sshrunner.hosts_file")
+					opts.FromSSHConfig = viper.GetBool("sshrunner.from_ssh_config")
+				}
+				return ResolveDynamicTargets(opts)
 			},
 			LoadInventoryFunc: func() any {
 				return LoadInventory()

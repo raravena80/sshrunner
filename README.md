@@ -67,8 +67,13 @@ Flags:
       --dedupe                 Group identical host outputs into unique_outputs to highlight fleet outliers
       --diff                   Compute unified drift diff for outlier host outputs against majority baseline (implies --dedupe)
       --dry-run                Validate policy and resolve targets without opening SSH connections
+      --exclude strings        Filter target hosts by exclude glob pattern (e.g. '*-canary')
+      --from-ssh-config        Auto-discover concrete Host aliases from ~/.ssh/config
   -g, --group strings          Named host groups from config file (sshrunner.groups.<name>)
   -h, --help                   help for sshrunner
+      --hosts-cmd string       Shell command to dynamically discover target hosts (stdout newline/space/comma or JSON array)
+      --hosts-file string      Read target hosts from file path or '-' for stdin
+  -H, --include strings        Filter target hosts by include glob pattern (e.g. 'prod-web-*')
       --input-json string      Structured JSON payload overriding execution options
   -J, --jump string            Connect via ProxyJump / bastion host ([user@]host[:port])
   -k, --key string             SSH key to use for authentication, full path
@@ -94,6 +99,12 @@ Flags:
 Run a read-only diagnostic check on a named group with structured JSON output, output deduplication, and 1 canary host:
 ```bash
 $ sshrunner --group prod-web -c "uptime && df -h" --output json --dedupe --read-only --canary 1
+```
+
+Auto-discover hosts from `~/.ssh/config` filtered by glob pattern, or dynamically query AWS EC2 via `awsvm`:
+```bash
+$ sshrunner --from-ssh-config --include "prod-web-*" --exclude "*-canary" -c "uptime" --diff
+$ sshrunner --hosts-cmd "awsvm exec prod aws ec2 describe-instances --filters Name=instance-state-name,Values=running --query 'Reservations[].Instances[].PrivateIpAddress' --output text" -c "df -h" --output json
 ```
 
 Connect through a bastion jump host with automatic retries:
@@ -134,6 +145,13 @@ sshrunner:
       machines:
         - 10.0.1.10
         - 10.0.1.11
+    aws-prod-api:
+      description: Dynamically discovered AWS EC2 API fleet
+      user: ubuntu
+      hosts_cmd: "awsvm exec prod aws ec2 describe-instances --filters Name=tag:Role,Values=api Name=instance-state-name,Values=running --query 'Reservations[].Instances[].PrivateIpAddress' --output text"
+    ssh-bastions:
+      description: Auto-discovered bastion hosts from ~/.ssh/config
+      ssh_config: "bastion-*"
     db-replicas:
       description: Read-only database replicas
       user: postgres

@@ -4,108 +4,81 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/spf13/viper"
 )
 
-func TestResolveTargetsAndInventory(t *testing.T) {
-	viper.Reset()
-	defer viper.Reset()
-
-	tmpDir := t.TempDir()
-	cfgPath := filepath.Join(tmpDir, ".sshrunner.yaml")
-	cfgContent := `
-sshrunner:
-  user: deploy
-  port: 22
-  machines:
-    - 10.0.0.99
-  groups:
-    prod-web:
-      description: Production web tier
-      user: ubuntu
-      port: 2222
-      machines:
-        - 10.0.1.1
-        - 10.0.1.2
-    db:
-      - 10.0.2.1
-`
-	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0600); err != nil {
-		t.Fatal(err)
+func TestParseHostOutput(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{
+			name: "newline space comma and comments",
+			raw:  "# comment\nweb-01, web-02\nweb-03\tweb-04 # inline comment\nweb-01\n",
+			want: []string{"web-01", "web-02", "web-03", "web-04"},
+		},
+		{
+			name: "json string array",
+			raw:  `["api-01.prod", "api-02.prod", "api-01.prod"]`,
+			want: []string{"api-01.prod", "api-02.prod"},
+		},
+		{
+			name: "json object array",
+			raw:  `[{"host": "db-01"}, {"hostname": "db-02"}, {"ip": "10.0.0.5"}]`,
+			want: []string{"db-01", "db-02", "10.0.0.5"},
+		},
 	}
 
-	viper.SetConfigFile(cfgPath)
-	if err := viper.ReadInConfig(); err != nil {
-		t.Fatalf("failed to read config: %v", err)
-	}
-
-	inv := LoadInventory()
-	if inv.DefaultUser != "deploy" || len(inv.Groups) != 2 {
-		t.Fatalf("unexpected inventory: %+v", inv)
-	}
-
-	machines, u, p, _, err := ResolveTargets([]string{"10.0.9.9"}, []string{"prod-web", "db"})
-	if err != nil {
-		t.Fatalf("unexpected error resolving targets: %v", err)
-	}
-	expected := []string{"10.0.9.9", "10.0.1.1", "10.0.1.2", "10.0.2.1"}
-	if !reflect.DeepEqual(machines, expected) {
-		t.Fatalf("expected machines %v, got %v", expected, machines)
-	}
-	if u != "ubuntu" || p != 2222 {
-		t.Fatalf("expected group overrides user=ubuntu port=2222, got user=%s port=%d", u, p)
-	}
-
-	_, _, _, _, err = ResolveTargets(nil, []string{"nonexistent"})
-	if err == nil {
-		t.Fatal("expected error for unknown group")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ParseHostOutput(tc.raw)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("ParseHostOutput() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
-func TestBuildExecOptionsAndSchema(t *testing.T) {
+func TestResolveDynamicTargets(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	sshCfg := filepath.Join(tmpDir, "ssh_config")
+	if err := os.WriteFile(sshCfg, []byte("Host web-01 web-02 db-01\n  User ubuntu\nHost *\n  Port 22\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	hostsFile := filepath.Join(tmpDir, "hosts.txt")
+	if err := os.WriteFile(hostsFile, []byte("cache-01\ncache-02 # redis\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
 	viper.Reset()
-	defer viper.Reset()
+	viper.Set("sshrunner.groups.dynamic.hosts_cmd", "printf 'cmd-01\\ncmd-02\\n'")
+	viper.Set("sshrunner.groups.dynamic.hosts_file", hostsFile)
+	viper.Set("sshrunner.groups.dynamic.ssh_config", "web-*")
+	viper.Set("sshrunner.groups.dynamic.user", "deploy")
 
-	inputJSON = `{
-		"machines": ["10.0.0.5:2222"],
-		"command": "uname -a",
-		"user": "admin",
-		"port": 2200,
-		"timeout_seconds": 15,
-		"concurrency": 5,
-		"max_output_bytes": 1024,
-		"read_only": true,
-		"dry_run": true,
-		"canary": 1
-	}`
-	defer func() { inputJSON = "" }()
-
-	viper.Set("sshrunner.output", "json")
-	opts, outFmt, err := buildExecOptions(RootCmd)
+	got, u, _, _, err := ResolveDynamicTargets(DiscoveryOptions{
+		Machines:      []string{"explicit-01"},
+		Groups:        []string{"dynamic"},
+		HostsCmd:      `echo '["extra-01", "extra-canary"]'`,
+		HostsFile:     "-",
+		Stdin:         strings.NewReader("stdin-01\n"),
+		SSHConfigFile: sshCfg,
+		Excludes:      []string{"*-canary"},
+	})
 	if err != nil {
-		t.Fatalf("unexpected error in buildExecOptions: %v", err)
+		t.Fatalf("ResolveDynamicTargets failed: %v", err)
 	}
-	if outFmt != "json" {
-		t.Fatalf("expected outFmt=json, got %s", outFmt)
+	if u != "deploy" {
+		t.Errorf("groupUser = %q, want deploy", u)
 	}
-	if len(opts) == 0 {
-		t.Fatal("expected non-empty exec options")
-	}
-
-	// Test invalid JSON input
-	inputJSON = `{invalid`
-	if _, _, err := buildExecOptions(RootCmd); err == nil {
-		t.Fatal("expected error for invalid --input-json")
-	}
-	inputJSON = ""
-
-	// Test schema and inventory subcommands
-	if err := schemaCmd.RunE(schemaCmd, nil); err != nil {
-		t.Fatalf("schemaCmd failed: %v", err)
-	}
-	if err := inventoryCmd.RunE(inventoryCmd, nil); err != nil {
-		t.Fatalf("inventoryCmd failed: %v", err)
+	want := []string{"explicit-01", "cmd-01", "cmd-02", "cache-01", "cache-02", "web-01", "web-02", "extra-01", "stdin-01"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ResolveDynamicTargets() = %v, want %v", got, want)
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/raravena80/sshrunner/exec"
@@ -80,6 +82,9 @@ type callToolResult struct {
 type sshExecArgs struct {
 	Machines       []string `json:"machines"`
 	Groups         []string `json:"groups"`
+	FromSSHConfig  bool     `json:"from_ssh_config"`
+	HostPatterns   []string `json:"host_patterns"`
+	HostExcludes   []string `json:"host_excludes"`
 	Command        string   `json:"command"`
 	Script         string   `json:"script"`
 	Upload         string   `json:"upload"`
@@ -246,6 +251,9 @@ func (s *Server) toolDefinitions() []map[string]any {
 				"properties": map[string]any{
 					"machines":         map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Target hosts (e.g. ['10.0.0.1', 'web-alias', 'host2:2222'])"},
 					"groups":           map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Named host groups from ~/.sshrunner.yaml"},
+					"from_ssh_config":  map[string]any{"type": "boolean", "description": "Auto-discover concrete Host aliases from ~/.ssh/config"},
+					"host_patterns":    map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Include glob patterns to filter target hosts (e.g. ['prod-web-*'])"},
+					"host_excludes":    map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Exclude glob patterns to filter target hosts"},
 					"command":          map[string]any{"type": "string", "description": "Shell command to run remotely"},
 					"script":           map[string]any{"type": "string", "description": "Local script file path to run remotely"},
 					"upload":           map[string]any{"type": "string", "description": "Upload local file to remote path ('local_path:remote_path')"},
@@ -415,6 +423,11 @@ func (s *Server) runSSHExec(ctx context.Context, args sshExecArgs) callToolResul
 	maxBytes := s.Defaults.MaxOutputBytes
 
 	var resolved []string
+	if args.FromSSHConfig && len(args.Machines) == 0 && len(args.Groups) == 0 {
+		if cfgHosts, err := exec.DiscoverSSHConfigHosts(sshCfg, "*"); err == nil {
+			args.Machines = cfgHosts
+		}
+	}
 	if s.ResolveTargets != nil {
 		var groupUser, groupKey string
 		var groupPort int
@@ -434,6 +447,9 @@ func (s *Server) runSSHExec(ctx context.Context, args sshExecArgs) callToolResul
 		}
 	} else {
 		resolved = args.Machines
+	}
+	if len(args.HostPatterns) > 0 || len(args.HostExcludes) > 0 {
+		resolved = filterMCPHosts(resolved, args.HostPatterns, args.HostExcludes)
 	}
 
 	if args.User != "" {
@@ -516,4 +532,45 @@ func errorToolResult(msg string) callToolResult {
 		Content: []contentBlock{{Type: "text", Text: string(data)}},
 		IsError: true,
 	}
+}
+
+func filterMCPHosts(hosts []string, includes []string, excludes []string) []string {
+	var filtered []string
+	for _, h := range hosts {
+		hostOnly := h
+		if idx := strings.Index(h, ":"); idx >= 0 {
+			hostOnly = h[:idx]
+		}
+		if len(includes) > 0 {
+			matched := false
+			for _, pat := range includes {
+				if ok, _ := filepath.Match(pat, h); ok {
+					matched = true
+					break
+				}
+				if ok, _ := filepath.Match(pat, hostOnly); ok {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		excluded := false
+		for _, pat := range excludes {
+			if ok, _ := filepath.Match(pat, h); ok {
+				excluded = true
+				break
+			}
+			if ok, _ := filepath.Match(pat, hostOnly); ok {
+				excluded = true
+				break
+			}
+		}
+		if !excluded {
+			filtered = append(filtered, h)
+		}
+	}
+	return filtered
 }

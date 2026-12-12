@@ -47,6 +47,11 @@ var (
 	port           int
 	machines       []string
 	groups         []string
+	hostsCmd       string
+	hostsFile      string
+	fromSSHConfig  bool
+	hostIncludes   []string
+	hostExcludes   []string
 	timeoutSec     int
 	concurrency    int
 	maxOutputBytes int
@@ -111,6 +116,11 @@ Examples:
 func buildExecOptions(cmd *cobra.Command) ([]func(*exec.Options), string, error) {
 	mList := viper.GetStringSlice("sshrunner.machines")
 	gList := viper.GetStringSlice("sshrunner.groups_selected")
+	hCmd := viper.GetString("sshrunner.hosts_cmd")
+	hFile := viper.GetString("sshrunner.hosts_file")
+	fromSSHCfg := viper.GetBool("sshrunner.from_ssh_config")
+	hIncludes := viper.GetStringSlice("sshrunner.host_patterns")
+	hExcludes := viper.GetStringSlice("sshrunner.host_excludes")
 	u := viper.GetString("sshrunner.user")
 	p := viper.GetInt("sshrunner.port")
 	c := viper.GetString("sshrunner.command")
@@ -145,6 +155,21 @@ func buildExecOptions(cmd *cobra.Command) ([]func(*exec.Options), string, error)
 		}
 		if len(payload.Groups) > 0 {
 			gList = payload.Groups
+		}
+		if payload.HostsCmd != "" {
+			hCmd = payload.HostsCmd
+		}
+		if payload.HostsFile != "" {
+			hFile = payload.HostsFile
+		}
+		if payload.FromSSHConfig != nil {
+			fromSSHCfg = *payload.FromSSHConfig
+		}
+		if len(payload.HostPatterns) > 0 {
+			hIncludes = payload.HostPatterns
+		}
+		if len(payload.HostExcludes) > 0 {
+			hExcludes = payload.HostExcludes
 		}
 		if payload.Command != "" {
 			c = payload.Command
@@ -214,7 +239,17 @@ func buildExecOptions(cmd *cobra.Command) ([]func(*exec.Options), string, error)
 		}
 	}
 
-	resolvedMachines, groupUser, groupPort, groupKey, err := ResolveTargets(mList, gList)
+	resolvedMachines, groupUser, groupPort, groupKey, err := ResolveDynamicTargets(DiscoveryOptions{
+		Machines:      mList,
+		Groups:        gList,
+		HostsCmd:      hCmd,
+		HostsFile:     hFile,
+		FromSSHConfig: fromSSHCfg,
+		SSHConfigFile: sshCfg,
+		Includes:      hIncludes,
+		Excludes:      hExcludes,
+		Stdin:         os.Stdin,
+	})
 	if err != nil {
 		return nil, outFmt, err
 	}
@@ -300,6 +335,21 @@ func init() {
 
 	RootCmd.Flags().StringSliceVarP(&groups, "group", "g", []string{}, "Named host groups from config file (sshrunner.groups.<name>)")
 	_ = viper.BindPFlag("sshrunner.groups_selected", RootCmd.Flags().Lookup("group"))
+
+	RootCmd.Flags().StringVar(&hostsCmd, "hosts-cmd", "", "Shell command to dynamically discover target hosts (stdout newline/space/comma or JSON array)")
+	_ = viper.BindPFlag("sshrunner.hosts_cmd", RootCmd.Flags().Lookup("hosts-cmd"))
+
+	RootCmd.Flags().StringVar(&hostsFile, "hosts-file", "", "Read target hosts from file path or '-' for stdin")
+	_ = viper.BindPFlag("sshrunner.hosts_file", RootCmd.Flags().Lookup("hosts-file"))
+
+	RootCmd.Flags().BoolVar(&fromSSHConfig, "from-ssh-config", false, "Auto-discover concrete Host aliases from ~/.ssh/config")
+	_ = viper.BindPFlag("sshrunner.from_ssh_config", RootCmd.Flags().Lookup("from-ssh-config"))
+
+	RootCmd.Flags().StringSliceVarP(&hostIncludes, "include", "H", []string{}, "Filter target hosts by include glob pattern (e.g. 'prod-web-*')")
+	_ = viper.BindPFlag("sshrunner.host_patterns", RootCmd.Flags().Lookup("include"))
+
+	RootCmd.Flags().StringSliceVar(&hostExcludes, "exclude", []string{}, "Filter target hosts by exclude glob pattern (e.g. '*-canary')")
+	_ = viper.BindPFlag("sshrunner.host_excludes", RootCmd.Flags().Lookup("exclude"))
 
 	RootCmd.Flags().IntVarP(&port, "port", "p", 22, "SSH port to connect to")
 	_ = viper.BindPFlag("sshrunner.port", RootCmd.Flags().Lookup("port"))

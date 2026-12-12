@@ -31,13 +31,7 @@ func ResolveSSHConfig(alias string, configPath string) SSHHostConfig {
 		}
 		configPath = filepath.Join(home, ".ssh", "config")
 	}
-	f, err := os.Open(configPath)
-	if err != nil {
-		return SSHHostConfig{}
-	}
-	defer func() { _ = f.Close() }()
-
-	blocks := parseSSHConfig(f)
+	blocks := parseSSHConfigFile(configPath, make(map[string]bool))
 	var merged SSHHostConfig
 	for _, b := range blocks {
 		if matchHostPatterns(alias, b.patterns) {
@@ -61,7 +55,69 @@ func ResolveSSHConfig(alias string, configPath string) SSHHostConfig {
 	return merged
 }
 
+// DiscoverSSHConfigHosts returns concrete (non-wildcard) Host aliases defined in
+// the given OpenSSH config file (or ~/.ssh/config if empty), following Include directives.
+// If pattern is non-empty and not "*", only hosts matching filepath.Match(pattern, host) are returned.
+func DiscoverSSHConfigHosts(configPath string, pattern string) ([]string, error) {
+	if configPath == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		configPath = filepath.Join(home, ".ssh", "config")
+	}
+	if _, err := os.Stat(configPath); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	blocks := parseSSHConfigFile(configPath, make(map[string]bool))
+	seen := make(map[string]bool)
+	var hosts []string
+	for _, b := range blocks {
+		for _, pat := range b.patterns {
+			if strings.ContainsAny(pat, "*?!") {
+				continue
+			}
+			if pattern != "" && pattern != "*" {
+				if ok, err := filepath.Match(pattern, pat); err != nil || !ok {
+					continue
+				}
+			}
+			if !seen[pat] {
+				seen[pat] = true
+				hosts = append(hosts, pat)
+			}
+		}
+	}
+	return hosts, nil
+}
+
+func parseSSHConfigFile(configPath string, visited map[string]bool) []sshConfigBlock {
+	absPath, err := filepath.Abs(expandHomePath(configPath))
+	if err != nil {
+		absPath = configPath
+	}
+	if visited[absPath] {
+		return nil
+	}
+	visited[absPath] = true
+
+	f, err := os.Open(absPath)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+
+	return parseSSHConfigReader(f, filepath.Dir(absPath), visited)
+}
+
 func parseSSHConfig(f *os.File) []sshConfigBlock {
+	return parseSSHConfigReader(f, "", make(map[string]bool))
+}
+
+func parseSSHConfigReader(f *os.File, baseDir string, visited map[string]bool) []sshConfigBlock {
 	var blocks []sshConfigBlock
 	var current *sshConfigBlock
 
@@ -79,6 +135,23 @@ func parseSSHConfig(f *os.File) []sshConfigBlock {
 			continue
 		}
 		switch strings.ToLower(key) {
+		case "include":
+			if current != nil {
+				blocks = append(blocks, *current)
+				current = nil
+			}
+			for _, incPat := range strings.Fields(val) {
+				incPat = expandHomePath(strings.Trim(incPat, "\""))
+				if !filepath.IsAbs(incPat) && baseDir != "" {
+					incPat = filepath.Join(baseDir, incPat)
+				}
+				matches, err := filepath.Glob(incPat)
+				if err == nil {
+					for _, m := range matches {
+						blocks = append(blocks, parseSSHConfigFile(m, visited)...)
+					}
+				}
+			}
 		case "host":
 			if current != nil {
 				blocks = append(blocks, *current)
