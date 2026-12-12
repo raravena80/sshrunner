@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -117,6 +119,7 @@ func ParseHostOutput(raw string) []string {
 }
 
 // RunHostsCmd executes a shell command to dynamically discover hosts.
+// It fails if the command exits non-zero, times out, fails in a pipeline, or returns zero hosts.
 func RunHostsCmd(cmdStr string) ([]string, error) {
 	cmdStr = strings.TrimSpace(cmdStr)
 	if cmdStr == "" {
@@ -125,12 +128,40 @@ func RunHostsCmd(cmdStr string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	c := exec.CommandContext(ctx, "sh", "-c", cmdStr)
-	out, err := c.Output()
-	if err != nil {
-		return nil, fmt.Errorf("hosts_cmd %q failed: %w", cmdStr, err)
+	var c *exec.Cmd
+	if bashPath, err := exec.LookPath("bash"); err == nil {
+		c = exec.CommandContext(ctx, bashPath, "-o", "pipefail", "-c", cmdStr)
+	} else {
+		c = exec.CommandContext(ctx, "sh", "-c", cmdStr)
 	}
-	return ParseHostOutput(string(out)), nil
+
+	var stdout, stderr bytes.Buffer
+	c.Stdout = &stdout
+	c.Stderr = &stderr
+
+	if err := c.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("dynamic discovery command %q timed out after 15s", cmdStr)
+		}
+		detail := strings.TrimSpace(stderr.String())
+		if detail == "" {
+			detail = strings.TrimSpace(stdout.String())
+		}
+		if detail != "" {
+			return nil, fmt.Errorf("dynamic discovery command %q failed: %w (%s)", cmdStr, err, detail)
+		}
+		return nil, fmt.Errorf("dynamic discovery command %q failed: %w", cmdStr, err)
+	}
+
+	hosts := ParseHostOutput(stdout.String())
+	if len(hosts) == 0 {
+		detail := strings.TrimSpace(stderr.String())
+		if detail != "" {
+			return nil, fmt.Errorf("dynamic discovery command %q returned no hosts (stderr: %s)", cmdStr, detail)
+		}
+		return nil, fmt.Errorf("dynamic discovery command %q returned no hosts", cmdStr)
+	}
+	return hosts, nil
 }
 
 // ReadHostsFile reads hosts from a file path or stdin ("-").
@@ -157,7 +188,11 @@ func ReadHostsFile(path string, stdin io.Reader) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading hosts_file %q: %w", path, err)
 	}
-	return ParseHostOutput(string(data)), nil
+	hosts := ParseHostOutput(string(data))
+	if len(hosts) == 0 {
+		return nil, fmt.Errorf("hosts_file %q contained no hosts", path)
+	}
+	return hosts, nil
 }
 
 // FilterHosts filters a slice of hosts using optional include and exclude glob patterns.

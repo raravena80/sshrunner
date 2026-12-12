@@ -91,12 +91,12 @@ Examples:
 	RunE: func(cmd *cobra.Command, args []string) error {
 		opts, outFmt, err := buildExecOptions(cmd)
 		if err != nil {
-			if outFmt == "json" {
+			if outFmt == "json" || outFmt == "jsonl" {
 				rep := exec.RunReport{
 					OK:    false,
 					Error: err.Error(),
 				}
-				_ = exec.FormatReport(os.Stdout, rep, "json")
+				_ = exec.FormatReport(os.Stdout, rep, outFmt)
 			}
 			return err
 		}

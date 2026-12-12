@@ -424,9 +424,11 @@ func (s *Server) runSSHExec(ctx context.Context, args sshExecArgs) callToolResul
 
 	var resolved []string
 	if args.FromSSHConfig && len(args.Machines) == 0 && len(args.Groups) == 0 {
-		if cfgHosts, err := exec.DiscoverSSHConfigHosts(sshCfg, "*"); err == nil {
-			args.Machines = cfgHosts
+		cfgHosts, err := exec.DiscoverSSHConfigHosts(sshCfg, "*")
+		if err != nil {
+			return errorToolResult(fmt.Sprintf("ssh_config discovery failed: %v", err))
 		}
+		args.Machines = cfgHosts
 	}
 	if s.ResolveTargets != nil {
 		var groupUser, groupKey string
