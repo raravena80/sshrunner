@@ -113,10 +113,6 @@ func parseSSHConfigFile(configPath string, visited map[string]bool) []sshConfigB
 	return parseSSHConfigReader(f, filepath.Dir(absPath), visited)
 }
 
-func parseSSHConfig(f *os.File) []sshConfigBlock {
-	return parseSSHConfigReader(f, "", make(map[string]bool))
-}
-
 func parseSSHConfigReader(f *os.File, baseDir string, visited map[string]bool) []sshConfigBlock {
 	var blocks []sshConfigBlock
 	var current *sshConfigBlock
